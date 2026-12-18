@@ -1015,6 +1015,8 @@ export const localStore = {
       if (existing) {
         existing.agentDeviceId = dev.id;
         existing.isOnline = rp.isOnline ?? true;
+        if (rp.supportsColor !== undefined) existing.supportsColor = rp.supportsColor;
+        if (rp.supportsDuplex !== undefined) existing.supportsDuplex = rp.supportsDuplex;
         existing.spoolerStatus = rp.spoolerStatus || "ready";
         existing.lastStatusAt = now;
       }
@@ -1023,6 +1025,23 @@ export const localStore = {
     const shop = db.shops.find((s) => s.id === dev.shopId)!;
     writeDb(db);
     return { shopName: shop.name, autoPrintEnabled: shop.autoPrintEnabled };
+  },
+
+  updatePrinter(
+    shopId: string,
+    printerId: string,
+    patch: { supportsColor?: boolean; supportsDuplex?: boolean; isOnline?: boolean; supportedSizes?: Printer["supportedSizes"] }
+  ): Printer | null {
+    const db = readDb();
+    const pr = db.printers.find((p) => p.id === printerId && p.shopId === shopId);
+    if (!pr) return null;
+    if (patch.supportsColor !== undefined) pr.supportsColor = patch.supportsColor;
+    if (patch.supportsDuplex !== undefined) pr.supportsDuplex = patch.supportsDuplex;
+    if (patch.isOnline !== undefined) pr.isOnline = patch.isOnline;
+    if (patch.supportedSizes !== undefined) pr.supportedSizes = patch.supportedSizes;
+    pr.lastStatusAt = new Date().toISOString();
+    writeDb(db);
+    return pr;
   },
 
   claimNextPrintJob(shopId: string, agentDeviceId: string): {
@@ -1289,6 +1308,15 @@ export const backendStore = {
 
   recordAgentHeartbeat: async (deviceId: string, printers: Parameters<typeof localStore.recordAgentHeartbeat>[1]) =>
     isSupabaseConfigured() ? supabaseStore.recordAgentHeartbeat(deviceId, printers) : localStore.recordAgentHeartbeat(deviceId, printers),
+
+  updatePrinter: async (
+    shopId: string,
+    printerId: string,
+    patch: { supportsColor?: boolean; supportsDuplex?: boolean; isOnline?: boolean; supportedSizes?: Printer["supportedSizes"] }
+  ) =>
+    isSupabaseConfigured()
+      ? supabaseStore.updatePrinter(shopId, printerId, patch)
+      : localStore.updatePrinter(shopId, printerId, patch),
 
   claimNextPrintJob: async (shopId: string, agentDeviceId: string) =>
     isSupabaseConfigured() ? supabaseStore.claimNextPrintJob(shopId, agentDeviceId) : localStore.claimNextPrintJob(shopId, agentDeviceId),

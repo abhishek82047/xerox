@@ -54,16 +54,25 @@ def list_printers(include_virtual: bool = True) -> list[PrinterInfo]:
             raw_printers = win32print.EnumPrinters(flags, None, 2)
             for p in raw_printers:
                 pname = p.get("pPrinterName", "Unknown Printer")
+                port = p.get("pPortName", "")
                 status_bits = p.get("Status", 0)
                 is_offline = bool(status_bits & 0x00000080)  # PRINTER_STATUS_OFFLINE
+                supports_color = False
+                supports_duplex = False
+                try:
+                    # DC_COLORDEVICE = 32, DC_DUPLEX = 7
+                    supports_color = win32print.DeviceCapabilities(pname, port, 32) == 1
+                    supports_duplex = win32print.DeviceCapabilities(pname, port, 7) == 1
+                except Exception:
+                    pass
                 printers.append(
                     PrinterInfo(
                         name=pname,
                         system_name=pname,
                         is_default=(pname == default_name),
                         is_online=not is_offline,
-                        supports_color=True,
-                        supports_duplex=True,
+                        supports_color=supports_color,
+                        supports_duplex=supports_duplex,
                         supported_sizes=["A4", "A3", "A5", "Legal"],
                         spooler_status="offline" if is_offline else "ready",
                     )

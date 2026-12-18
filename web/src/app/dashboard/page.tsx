@@ -448,14 +448,46 @@ export default function ShopkeeperDashboardPage() {
             <Card className="p-5 space-y-3">
               <h2 className="font-semibold">Configured Printers</h2>
               {data.printers.map((pr) => (
-                <div key={pr.id} className="flex items-center justify-between rounded-xl border p-3 text-sm dark:border-slate-800">
-                  <div>
-                    <div className="font-medium">{pr.name}</div>
-                    <div className="text-xs text-slate-500">
-                      {pr.supportedSizes.join(", ")} · {pr.supportsColor ? "Color" : "B&W"} · {pr.supportsDuplex ? "Duplex" : "Simplex"}
+                <div key={pr.id} className="space-y-2 rounded-xl border p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium">{pr.name}</div>
+                      <div className="text-xs text-slate-500">
+                        {pr.supportedSizes.join(", ")} · {pr.supportsColor ? "Color + B&W" : "B&W Only"} · {pr.supportsDuplex ? "Duplex" : "Single-Sided"}
+                      </div>
                     </div>
+                    <Badge variant={pr.isOnline ? "success" : "danger"}>{pr.spoolerStatus}</Badge>
                   </div>
-                  <Badge variant={pr.isOnline ? "success" : "danger"}>{pr.spoolerStatus}</Badge>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant={pr.supportsColor ? "outline" : "primary"}
+                      onClick={async () => {
+                        await fetch(`/api/shop/printers/${pr.id}`, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ supportsColor: !pr.supportsColor }),
+                        });
+                        fetchDashboard();
+                      }}
+                    >
+                      {pr.supportsColor ? "Switch to B&W Only" : "B&W Only (Enable Color)"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await fetch(`/api/shop/printers/${pr.id}`, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ supportsDuplex: !pr.supportsDuplex }),
+                        });
+                        fetchDashboard();
+                      }}
+                    >
+                      {pr.supportsDuplex ? "Duplex: ON" : "Duplex: OFF"}
+                    </Button>
+                  </div>
                 </div>
               ))}
             </Card>

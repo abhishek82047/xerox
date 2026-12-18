@@ -1022,19 +1022,74 @@ export const supabaseStore = {
       .single();
     for (const rp of printers) {
       const sysName = rp.systemName || rp.system_name || rp.name;
-      await db
+      const { data: existing } = await db
         .from("printers")
-        .update({
-          agent_device_id: deviceId,
-          is_online: rp.isOnline ?? true,
-          spooler_status: rp.spoolerStatus || "ready",
-          last_status_at: now,
-        })
+        .select("id")
         .eq("shop_id", dev.shop_id)
-        .eq("system_name", sysName);
+        .eq("system_name", sysName)
+        .maybeSingle();
+
+      if (existing) {
+        await db
+          .from("printers")
+          .update({
+            agent_device_id: deviceId,
+            is_online: rp.isOnline ?? true,
+            ...(rp.supportsColor !== undefined ? { supports_color: rp.supportsColor } : {}),
+            ...(rp.supportsDuplex !== undefined ? { supports_duplex: rp.supportsDuplex } : {}),
+            spooler_status: rp.spoolerStatus || "ready",
+            last_status_at: now,
+          })
+          .eq("id", existing.id);
+      } else if (rp.isDefault && sysName !== "SCAN2PRINT_VIRTUAL_SIM") {
+        // Replace initial placeholder printer with the real default Windows printer
+        const { data: placeholder } = await db
+          .from("printers")
+          .select("id")
+          .eq("shop_id", dev.shop_id)
+          .eq("system_name", "Scan2Print Virtual Simulator")
+          .maybeSingle();
+        if (placeholder) {
+          await db
+            .from("printers")
+            .update({
+              agent_device_id: deviceId,
+              name: rp.name,
+              system_name: sysName,
+              is_online: rp.isOnline ?? true,
+              supports_color: rp.supportsColor ?? false,
+              supports_duplex: rp.supportsDuplex ?? false,
+              spooler_status: rp.spoolerStatus || "ready",
+              last_status_at: now,
+            })
+            .eq("id", placeholder.id);
+        }
+      }
     }
     const shop = await this.getShopById(dev.shop_id);
     return { shopName: shop?.name || "Shop", autoPrintEnabled: shop?.autoPrintEnabled ?? true };
+  },
+
+  async updatePrinter(
+    shopId: string,
+    printerId: string,
+    patch: { supportsColor?: boolean; supportsDuplex?: boolean; isOnline?: boolean; supportedSizes?: Printer["supportedSizes"] }
+  ): Promise<Printer | null> {
+    const db = getAdmin();
+    const updateRow: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.supportsColor !== undefined) updateRow.supports_color = patch.supportsColor;
+    if (patch.supportsDuplex !== undefined) updateRow.supports_duplex = patch.supportsDuplex;
+    if (patch.isOnline !== undefined) updateRow.is_online = patch.isOnline;
+    if (patch.supportedSizes !== undefined) updateRow.supported_sizes = patch.supportedSizes;
+
+    const { data } = await db
+      .from("printers")
+      .update(updateRow)
+      .eq("id", printerId)
+      .eq("shop_id", shopId)
+      .select()
+      .maybeSingle();
+    return data ? mapPrinter(data) : null;
   },
 
   async claimNextPrintJob(shopId: string, agentDeviceId: string): Promise<{
