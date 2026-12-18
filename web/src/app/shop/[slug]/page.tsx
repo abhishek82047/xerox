@@ -294,6 +294,16 @@ function CustomerShopPortalInner() {
     setShowEditor(false);
   }
 
+  function handleRemoveDocument() {
+    setSelectedFile(null);
+    setPageCount(1);
+    setIsPrintReadyPdf(false);
+    setFrontPreviewUrl(null);
+    setBackPreviewUrl(null);
+    setShowEditor(false);
+    setError(null);
+  }
+
   async function handlePlaceOrder(payMode: "online" | "cash") {
     if (!selectedFile || !shopData) return;
     if (!consentAccepted) {
@@ -434,7 +444,7 @@ function CustomerShopPortalInner() {
   const anyPrinterOnline = shopData.printers.some((p) => p.isOnline);
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 pb-24 text-slate-900">
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
@@ -554,11 +564,14 @@ function CustomerShopPortalInner() {
                     multiple
                     accept=".pdf,.jpg,.jpeg,.png,.webp,.docx"
                     className="hidden"
-                    onChange={(e) => handleFilesChosen(e.target.files)}
+                    onChange={(e) => {
+                      handleFilesChosen(e.target.files);
+                      e.target.value = "";
+                    }}
                   />
                 </label>
 
-                <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 p-3 text-center text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+                <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 p-3 text-center text-xs font-medium hover:bg-slate-50">
                   <Camera className="h-5 w-5 text-emerald-600" />
                   <span>{t(locale, "cameraButton")}</span>
                   <input
@@ -566,11 +579,14 @@ function CustomerShopPortalInner() {
                     accept="image/*"
                     capture="environment"
                     className="hidden"
-                    onChange={(e) => handleFilesChosen(e.target.files)}
+                    onChange={(e) => {
+                      handleFilesChosen(e.target.files);
+                      e.target.value = "";
+                    }}
                   />
                 </label>
 
-                <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 p-3 text-center text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+                <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 p-3 text-center text-xs font-medium hover:bg-slate-50">
                   <ImageIcon className="h-5 w-5 text-violet-600" />
                   <span>{t(locale, "galleryButton")}</span>
                   <input
@@ -578,7 +594,10 @@ function CustomerShopPortalInner() {
                     multiple
                     accept="image/*"
                     className="hidden"
-                    onChange={(e) => handleFilesChosen(e.target.files)}
+                    onChange={(e) => {
+                      handleFilesChosen(e.target.files);
+                      e.target.value = "";
+                    }}
                   />
                 </label>
               </div>
@@ -586,41 +605,34 @@ function CustomerShopPortalInner() {
               {converting && <p className="text-xs text-blue-600">Preparing print-ready PDF...</p>}
 
               {selectedFile && !showEditor && (
-                <div className="flex items-center justify-between rounded-xl bg-slate-100 p-3 text-xs dark:bg-slate-800">
-                  <div className="flex items-center gap-2 truncate">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 p-3 text-xs">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <FileCheck2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span className="font-medium truncate">{selectedFile.name}</span>
                     <Badge>{pageCount} pg</Badge>
                     {isPrintReadyPdf && <Badge variant="success">Print-Ready PDF</Badge>}
                   </div>
-                  {frontPreviewUrl && (
-                    <Button size="sm" variant="outline" onClick={() => setShowEditor(true)}>
-                      Edit
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {frontPreviewUrl && (
+                      <Button size="sm" variant="outline" onClick={() => setShowEditor(true)}>
+                        Edit
+                      </Button>
+                    )}
+                    <Button size="sm" variant="danger" onClick={handleRemoveDocument} aria-label="Delete document">
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
                     </Button>
-                  )}
+                  </div>
                 </div>
               )}
 
               {showEditor && frontPreviewUrl && (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Optional: Upload back side for ID card front+back sheet</span>
-                    <label className="cursor-pointer font-medium text-blue-600">
-                      + Add Back Side
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const bf = e.target.files?.[0];
-                          if (bf) setBackPreviewUrl(URL.createObjectURL(bf));
-                        }}
-                      />
-                    </label>
-                  </div>
+                <div className="pt-2 border-t border-slate-200">
                   <SmartDocumentEditor
                     frontImageUrl={frontPreviewUrl}
                     backImageUrl={backPreviewUrl}
+                    onBackImageUpload={(bf) => setBackPreviewUrl(URL.createObjectURL(bf))}
+                    onRemoveBackImage={() => setBackPreviewUrl(null)}
+                    onRemoveDocument={handleRemoveDocument}
                     onExportPdf={handleEditorExport}
                     onCancel={() => setShowEditor(false)}
                   />

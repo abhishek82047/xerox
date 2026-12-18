@@ -32,6 +32,9 @@ export interface EditorOutput {
 interface SmartDocumentEditorProps {
   frontImageUrl: string;
   backImageUrl?: string | null;
+  onBackImageUpload?: (file: File) => void;
+  onRemoveBackImage?: () => void;
+  onRemoveDocument?: () => void;
   onExportPdf: (output: EditorOutput) => void;
   onCancel?: () => void;
 }
@@ -50,6 +53,9 @@ const MM_TO_PT = 2.83465;
 export function SmartDocumentEditor({
   frontImageUrl,
   backImageUrl,
+  onBackImageUpload,
+  onRemoveBackImage,
+  onRemoveDocument,
   onExportPdf,
   onCancel,
 }: SmartDocumentEditorProps) {
@@ -363,14 +369,21 @@ export function SmartDocumentEditor({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Wand2 className="h-4 w-4 text-blue-600" />
-          <span className="font-semibold text-sm">Smart Document & ID Card Editor</span>
-          {autoDetected && <Badge variant="info">Auto-detected edges</Badge>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Wand2 className="h-4 w-4 text-blue-600 shrink-0" />
+          <span className="font-semibold text-sm">Smart Document Editor</span>
+          {autoDetected && <Badge variant="info">Auto-detected</Badge>}
         </div>
-        <Button size="sm" variant="outline" onClick={() => imgRef.current && detectDocumentEdges(imgRef.current)}>
-          <Crop className="h-3.5 w-3.5" /> Re-detect Edges
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button size="sm" variant="outline" onClick={() => imgRef.current && detectDocumentEdges(imgRef.current)}>
+            <Crop className="h-3.5 w-3.5" /> Re-detect
+          </Button>
+          {onRemoveDocument && (
+            <Button size="sm" variant="danger" onClick={onRemoveDocument}>
+              Delete
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Template selector */}
@@ -382,25 +395,86 @@ export function SmartDocumentEditor({
             onClick={() => setTemplate(t.id)}
             className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-medium transition ${
               template === t.id
-                ? "border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200"
-                : "border-slate-200 hover:bg-slate-50 dark:border-slate-700"
+                ? "border-blue-600 bg-blue-50 text-blue-800"
+                : "border-slate-200 hover:bg-slate-50"
             }`}
           >
             {t.icon === "card" ? <CreditCard className="h-4 w-4 shrink-0" /> : t.icon === "photo" ? <UserSquare2 className="h-4 w-4 shrink-0" /> : <FileText className="h-4 w-4 shrink-0" />}
-            <span>{t.label}</span>
+            <span className="leading-tight">{t.label}</span>
           </button>
         ))}
       </div>
 
+      {/* Back side upload & preview box for ID cards */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
+        {backImageUrl ? (
+          <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <img src={backImageUrl} alt="Back side" className="h-10 w-14 rounded-md border object-cover bg-white" />
+              <div>
+                <p className="font-semibold text-emerald-700">Back Side Added ✓</p>
+                <p className="text-[11px] text-slate-500">Will be placed beside Front on A4</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onBackImageUpload && (
+                <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium hover:bg-slate-100">
+                  Replace
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const bf = e.target.files?.[0];
+                      if (bf) onBackImageUpload(bf);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+              {onRemoveBackImage && (
+                <button
+                  type="button"
+                  onClick={onRemoveBackImage}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-medium text-rose-700"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-slate-600">Optional: Add back side for ID card Front + Back A4 sheet</span>
+            {onBackImageUpload && (
+              <label className="shrink-0 cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700">
+                + Add Back Side
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const bf = e.target.files?.[0];
+                    if (bf) onBackImageUpload(bf);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Interactive Crop Canvas */}
-      <div className="relative flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-2 dark:border-slate-800 dark:bg-slate-950">
+      <div className="relative flex w-full justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => setActiveCorner(null)}
           onPointerLeave={() => setActiveCorner(null)}
-          className="max-h-[340px] w-auto touch-none rounded-lg cursor-crosshair"
+          style={{ maxWidth: "100%", height: "auto" }}
+          className="max-h-[320px] w-auto touch-none rounded-lg cursor-crosshair"
         />
       </div>
 
