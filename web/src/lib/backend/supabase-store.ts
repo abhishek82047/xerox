@@ -222,6 +222,8 @@ export const supabaseStore = {
    * Idempotent demo data seeder for Supabase if shops table is empty.
    */
   async ensureSeeded(): Promise<void> {
+    // Production Supabase should not auto-create demo shops or demo users.
+    return;
     const db = getAdmin();
     const { count } = await db.from("shops").select("id", { count: "exact", head: true });
     if ((count ?? 0) > 0) return;
