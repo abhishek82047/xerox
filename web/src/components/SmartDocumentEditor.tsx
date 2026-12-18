@@ -466,15 +466,14 @@ export function SmartDocumentEditor({
       </div>
 
       {/* Interactive Crop Canvas */}
-      <div className="relative flex w-full justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
+      <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => setActiveCorner(null)}
           onPointerLeave={() => setActiveCorner(null)}
-          style={{ maxWidth: "100%", height: "auto" }}
-          className="max-h-[320px] w-auto touch-none rounded-lg cursor-crosshair"
+          className="block max-h-[320px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
         />
       </div>
 
