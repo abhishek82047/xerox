@@ -13,6 +13,8 @@ import {
   CreditCard,
   UserSquare2,
   FileText,
+  Trash2,
+  Plus,
 } from "lucide-react";
 import { Button, Badge } from "./ui";
 
@@ -48,6 +50,13 @@ const TEMPLATES: Array<{ id: DocumentTemplate; label: string; widthMm: number; h
   { id: "passport", label: "Passport Photo Sheet", widthMm: 35, heightMm: 45, icon: "photo" },
 ];
 
+const DEFAULT_CORNERS: [Corner, Corner, Corner, Corner] = [
+  { x: 0.04, y: 0.04 },
+  { x: 0.96, y: 0.04 },
+  { x: 0.96, y: 0.96 },
+  { x: 0.04, y: 0.96 },
+];
+
 const MM_TO_PT = 2.83465;
 
 export function SmartDocumentEditor({
@@ -60,6 +69,7 @@ export function SmartDocumentEditor({
   onCancel,
 }: SmartDocumentEditorProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [activeSide, setActiveSide] = useState<"front" | "back">("front");
   const [template, setTemplate] = useState<DocumentTemplate>("general");
   const [rotation, setRotation] = useState(0);
   const [brightness, setBrightness] = useState(0);
@@ -71,43 +81,47 @@ export function SmartDocumentEditor({
   const [passportCount, setPassportCount] = useState(8);
   const [cardsPerA4, setCardsPerA4] = useState(1);
   const [autoDetected, setAutoDetected] = useState(false);
-  const [corners, setCorners] = useState<[Corner, Corner, Corner, Corner]>([
-    { x: 0.05, y: 0.05 },
-    { x: 0.95, y: 0.05 },
-    { x: 0.95, y: 0.95 },
-    { x: 0.05, y: 0.95 },
-  ]);
+
+  const [frontCorners, setFrontCorners] = useState<[Corner, Corner, Corner, Corner]>(DEFAULT_CORNERS);
+  const [backCorners, setBackCorners] = useState<[Corner, Corner, Corner, Corner]>(DEFAULT_CORNERS);
   const [activeCorner, setActiveCorner] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const frontImgRef = useRef<HTMLImageElement | null>(null);
   const backImgRef = useRef<HTMLImageElement | null>(null);
+
+  const corners = activeSide === "front" ? frontCorners : backCorners;
+  const setCorners = activeSide === "front" ? setFrontCorners : setBackCorners;
 
   useEffect(() => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      imgRef.current = img;
-      detectDocumentEdges(img);
+      frontImgRef.current = img;
+      detectDocumentEdges(img, "front");
+      if (activeSide === "front") renderPreview();
     };
     img.src = frontImageUrl;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frontImageUrl]);
 
   useEffect(() => {
     if (!backImageUrl) {
       backImgRef.current = null;
+      setActiveSide("front");
       return;
     }
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       backImgRef.current = img;
+      detectDocumentEdges(img, "back");
+      setActiveSide("back");
     };
     img.src = backImageUrl;
   }, [backImageUrl]);
 
-  function detectDocumentEdges(img: HTMLImageElement) {
-    // Fast Sobel-based bounding-box edge detection with safe margin fallback
+  function detectDocumentEdges(img: HTMLImageElement, side: "front" | "back") {
     const w = 160;
     const h = Math.max(80, Math.round((img.height / img.width) * w));
     const off = document.createElement("canvas");
@@ -140,13 +154,14 @@ export function SmartDocumentEditor({
       }
     }
 
+    const setter = side === "front" ? setFrontCorners : setBackCorners;
     if (strongEdges > 40 && maxX - minX > w * 0.25 && maxY - minY > h * 0.25) {
       const pad = 0.02;
       const nx1 = Math.max(0.01, minX / w - pad);
       const ny1 = Math.max(0.01, minY / h - pad);
       const nx2 = Math.min(0.99, maxX / w + pad);
       const ny2 = Math.min(0.99, maxY / h + pad);
-      setCorners([
+      setter([
         { x: nx1, y: ny1 },
         { x: nx2, y: ny1 },
         { x: nx2, y: ny2 },
@@ -154,6 +169,7 @@ export function SmartDocumentEditor({
       ]);
       setAutoDetected(true);
     } else {
+      setter(DEFAULT_CORNERS);
       setAutoDetected(false);
     }
   }
@@ -161,11 +177,11 @@ export function SmartDocumentEditor({
   useEffect(() => {
     renderPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rotation, brightness, contrast, grayscale, bgCleanup, corners, frontImageUrl]);
+  }, [activeSide, rotation, brightness, contrast, grayscale, bgCleanup, frontCorners, backCorners, frontImageUrl, backImageUrl]);
 
   function renderPreview() {
     const canvas = canvasRef.current;
-    const img = imgRef.current;
+    const img = activeSide === "back" && backImgRef.current ? backImgRef.current : frontImgRef.current;
     if (!canvas || !img) return;
 
     const ctx = canvas.getContext("2d");
@@ -196,17 +212,19 @@ export function SmartDocumentEditor({
       ctx.putImageData(imgData, 0, 0);
     }
 
-    // Draw crop polygon & 4 corner handles
-    const pts = corners.map((c) => ({ x: c.x * canvas.width, y: c.y * canvas.height }));
+    const activePts = (activeSide === "back" && backImgRef.current ? backCorners : frontCorners).map((c) => ({
+      x: c.x * canvas.width,
+      y: c.y * canvas.height,
+    }));
     ctx.strokeStyle = "#2563eb";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    pts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
+    ctx.moveTo(activePts[0].x, activePts[0].y);
+    activePts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
     ctx.closePath();
     ctx.stroke();
 
-    pts.forEach((p) => {
+    activePts.forEach((p) => {
       ctx.fillStyle = "#2563eb";
       ctx.beginPath();
       ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
@@ -217,12 +235,12 @@ export function SmartDocumentEditor({
     });
   }
 
-  function processCroppedCanvas(img: HTMLImageElement, useCorners: boolean): HTMLCanvasElement {
+  function processCroppedCanvas(img: HTMLImageElement, cropCorners: [Corner, Corner, Corner, Corner]): HTMLCanvasElement {
     const c = document.createElement("canvas");
-    const minX = useCorners ? Math.min(corners[0].x, corners[3].x) : 0;
-    const maxX = useCorners ? Math.max(corners[1].x, corners[2].x) : 1;
-    const minY = useCorners ? Math.min(corners[0].y, corners[1].y) : 0;
-    const maxY = useCorners ? Math.max(corners[2].y, corners[3].y) : 1;
+    const minX = Math.min(cropCorners[0].x, cropCorners[3].x);
+    const maxX = Math.max(cropCorners[1].x, cropCorners[2].x);
+    const minY = Math.min(cropCorners[0].y, cropCorners[1].y);
+    const maxY = Math.max(cropCorners[2].y, cropCorners[3].y);
 
     const sx = Math.max(0, Math.round(minX * img.width));
     const sy = Math.max(0, Math.round(minY * img.height));
@@ -259,7 +277,7 @@ export function SmartDocumentEditor({
   }
 
   async function handleGeneratePrintPdf() {
-    if (!imgRef.current) return;
+    if (!frontImgRef.current) return;
     setExporting(true);
     try {
       const pdf = await PDFDocument.create();
@@ -267,7 +285,7 @@ export function SmartDocumentEditor({
       const a4H = 841.89;
       const page = pdf.addPage([a4W, a4H]);
 
-      const frontCanvas = processCroppedCanvas(imgRef.current, true);
+      const frontCanvas = processCroppedCanvas(frontImgRef.current, frontCorners);
       const frontBytes = await new Promise<ArrayBuffer>((res) =>
         frontCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
       );
@@ -299,7 +317,7 @@ export function SmartDocumentEditor({
           page.drawImage(frontEmbedded, { x: marginPt, y: yTop, width: cw, height: ch });
 
           if (backImgRef.current) {
-            const backCanvas = processCroppedCanvas(backImgRef.current, false);
+            const backCanvas = processCroppedCanvas(backImgRef.current, backCorners);
             const backBytes = await new Promise<ArrayBuffer>((res) =>
               backCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
             );
@@ -308,8 +326,9 @@ export function SmartDocumentEditor({
           }
         }
       } else {
+        // General document: if Back Side is uploaded, place Front & Back cleanly on A4!
         const availW = a4W - marginPt * 2;
-        const availH = a4H - marginPt * 2;
+        const availH = backImgRef.current ? (a4H - marginPt * 3) / 2 : a4H - marginPt * 2;
         const ratio =
           fitMode === "fit"
             ? Math.min(availW / frontCanvas.width, availH / frontCanvas.height)
@@ -322,6 +341,26 @@ export function SmartDocumentEditor({
           width: drawW,
           height: drawH,
         });
+
+        if (backImgRef.current) {
+          const backCanvas = processCroppedCanvas(backImgRef.current, backCorners);
+          const backBytes = await new Promise<ArrayBuffer>((res) =>
+            backCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
+          );
+          const backEmbedded = await pdf.embedJpg(backBytes);
+          const bRatio =
+            fitMode === "fit"
+              ? Math.min(availW / backCanvas.width, availH / backCanvas.height)
+              : 0.72;
+          const bW = Math.min(availW, backCanvas.width * bRatio);
+          const bH = Math.min(availH, backCanvas.height * bRatio);
+          page.drawImage(backEmbedded, {
+            x: (a4W - bW) / 2,
+            y: a4H - marginPt * 2 - drawH - bH,
+            width: bW,
+            height: bH,
+          });
+        }
       }
 
       const pdfBytes = await pdf.save();
@@ -375,15 +414,98 @@ export function SmartDocumentEditor({
           {autoDetected && <Badge variant="info">Auto-detected</Badge>}
         </div>
         <div className="flex items-center gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => imgRef.current && detectDocumentEdges(imgRef.current)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const img = activeSide === "back" && backImgRef.current ? backImgRef.current : frontImgRef.current;
+              if (img) detectDocumentEdges(img, activeSide);
+            }}
+          >
             <Crop className="h-3.5 w-3.5" /> Re-detect
           </Button>
           {onRemoveDocument && (
             <Button size="sm" variant="danger" onClick={onRemoveDocument}>
-              Delete
+              <Trash2 className="h-3.5 w-3.5" /> Delete
             </Button>
           )}
         </div>
+      </div>
+
+      {/* Front + Back Side-by-Side Slots */}
+      <div className="grid grid-cols-2 gap-2">
+        <div
+          onClick={() => setActiveSide("front")}
+          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2 text-xs transition ${
+            activeSide === "front" ? "border-blue-600 bg-blue-50/70" : "border-slate-200 bg-white"
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <img src={frontImageUrl} alt="Front side" className="h-10 w-12 rounded-md border object-cover bg-white shrink-0" />
+            <div className="min-w-0">
+              <p className="font-semibold truncate">Front Side</p>
+              <p className="text-[11px] text-emerald-700">Added ✓</p>
+            </div>
+          </div>
+          {onRemoveDocument && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveDocument();
+              }}
+              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+              title="Delete Document"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {backImageUrl ? (
+          <div
+            onClick={() => setActiveSide("back")}
+            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2 text-xs transition ${
+              activeSide === "back" ? "border-blue-600 bg-blue-50/70" : "border-slate-200 bg-white"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <img src={backImageUrl} alt="Back side" className="h-10 w-12 rounded-md border object-cover bg-white shrink-0" />
+              <div className="min-w-0">
+                <p className="font-semibold truncate">Back Side</p>
+                <p className="text-[11px] text-emerald-700">Added ✓</p>
+              </div>
+            </div>
+            {onRemoveBackImage && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveBackImage();
+                }}
+                className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                title="Remove Back Side"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-2 text-xs font-semibold text-blue-600 hover:border-blue-500">
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>Add Back Side</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const bf = e.target.files?.[0];
+                if (bf && onBackImageUpload) onBackImageUpload(bf);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
       </div>
 
       {/* Template selector */}
@@ -405,66 +527,6 @@ export function SmartDocumentEditor({
         ))}
       </div>
 
-      {/* Back side upload & preview box for ID cards */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
-        {backImageUrl ? (
-          <div className="flex w-full items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <img src={backImageUrl} alt="Back side" className="h-10 w-14 rounded-md border object-cover bg-white" />
-              <div>
-                <p className="font-semibold text-emerald-700">Back Side Added ✓</p>
-                <p className="text-[11px] text-slate-500">Will be placed beside Front on A4</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {onBackImageUpload && (
-                <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium hover:bg-slate-100">
-                  Replace
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const bf = e.target.files?.[0];
-                      if (bf) onBackImageUpload(bf);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-              )}
-              {onRemoveBackImage && (
-                <button
-                  type="button"
-                  onClick={onRemoveBackImage}
-                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-medium text-rose-700"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="flex w-full items-center justify-between gap-2">
-            <span className="text-slate-600">Optional: Add back side for ID card Front + Back A4 sheet</span>
-            {onBackImageUpload && (
-              <label className="shrink-0 cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700">
-                + Add Back Side
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const bf = e.target.files?.[0];
-                    if (bf) onBackImageUpload(bf);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            )}
-          </div>
-        )}
-      </div>
-
       {/* Interactive Crop Canvas */}
       <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
         <canvas
@@ -478,7 +540,7 @@ export function SmartDocumentEditor({
       </div>
 
       {/* Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/50 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs">
         <label className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1"><SunMedium className="h-3.5 w-3.5" /> Brightness ({brightness})</span>
           <input type="range" min={-40} max={40} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} className="w-28" />
@@ -506,7 +568,7 @@ export function SmartDocumentEditor({
         {template === "passport" && (
           <label className="flex items-center justify-between gap-2">
             <span>Photos on A4 Sheet:</span>
-            <select value={passportCount} onChange={(e) => setPassportCount(Number(e.target.value))} className="rounded-lg border px-2 py-1 dark:bg-slate-900">
+            <select value={passportCount} onChange={(e) => setPassportCount(Number(e.target.value))} className="rounded-lg border px-2 py-1 bg-white">
               <option value={4}>4 Photos</option>
               <option value={8}>8 Photos</option>
               <option value={12}>12 Photos</option>
@@ -517,7 +579,7 @@ export function SmartDocumentEditor({
         {(template === "aadhaar" || template === "pan" || template === "dl" || template === "voter") && (
           <label className="flex items-center justify-between gap-2">
             <span>Cards per A4 Sheet:</span>
-            <select value={cardsPerA4} onChange={(e) => setCardsPerA4(Number(e.target.value))} className="rounded-lg border px-2 py-1 dark:bg-slate-900">
+            <select value={cardsPerA4} onChange={(e) => setCardsPerA4(Number(e.target.value))} className="rounded-lg border px-2 py-1 bg-white">
               <option value={1}>1 Card (Front + Back)</option>
               <option value={2}>2 Cards on A4</option>
               <option value={3}>3 Cards on A4</option>
