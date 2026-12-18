@@ -117,6 +117,7 @@ export function SmartDocumentEditor({
       backImgRef.current = img;
       detectDocumentEdges(img, "back");
       setActiveSide("back");
+      setTemplate((prev) => (prev === "general" ? "aadhaar" : prev));
     };
     img.src = backImageUrl;
   }, [backImageUrl]);
@@ -311,10 +312,13 @@ export function SmartDocumentEditor({
       } else if (template === "aadhaar" || template === "pan" || template === "dl" || template === "voter") {
         const cw = tpl.widthMm * MM_TO_PT;
         const ch = tpl.heightMm * MM_TO_PT;
+        const gapPt = 18;
+        const totalPairW = backImgRef.current ? cw * 2 + gapPt : cw;
+        const xStart = (a4W - totalPairW) / 2;
         for (let i = 0; i < cardsPerA4; i++) {
           const yTop = a4H - marginPt - ch - i * (ch + 20);
           if (yTop < marginPt) break;
-          page.drawImage(frontEmbedded, { x: marginPt, y: yTop, width: cw, height: ch });
+          page.drawImage(frontEmbedded, { x: xStart, y: yTop, width: cw, height: ch });
 
           if (backImgRef.current) {
             const backCanvas = processCroppedCanvas(backImgRef.current, backCorners);
@@ -322,7 +326,7 @@ export function SmartDocumentEditor({
               backCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
             );
             const backEmbedded = await pdf.embedJpg(backBytes);
-            page.drawImage(backEmbedded, { x: marginPt + cw + 18, y: yTop, width: cw, height: ch });
+            page.drawImage(backEmbedded, { x: xStart + cw + gapPt, y: yTop, width: cw, height: ch });
           }
         }
       } else {
@@ -528,15 +532,84 @@ export function SmartDocumentEditor({
       </div>
 
       {/* Interactive Crop Canvas */}
-      <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={() => setActiveCorner(null)}
-          onPointerLeave={() => setActiveCorner(null)}
-          className="block max-h-[320px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
-        />
+      <div className="space-y-1">
+        <p className="text-center text-[11px] text-slate-500">
+          Tap Front or Back above to crop, rotate, or adjust ({activeSide === "front" ? "Editing Front" : "Editing Back"})
+        </p>
+        <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={() => setActiveCorner(null)}
+            onPointerLeave={() => setActiveCorner(null)}
+            className="block max-h-[280px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
+          />
+        </div>
+      </div>
+
+      {/* Live A4 Print Sheet Preview (Side-by-Side ID Cards / Passport Grid) */}
+      <div className="flex flex-col items-center gap-1.5 rounded-xl bg-slate-100/80 p-3">
+        <div className="w-40 sm:w-44 aspect-[210/297] rounded-md border border-slate-300 bg-white p-2.5 shadow-sm flex flex-col gap-2">
+          {template === "passport" ? (
+            <div className="grid grid-cols-4 gap-1">
+              {Array.from({ length: passportCount }).map((_, idx) => (
+                <img
+                  key={idx}
+                  src={frontImageUrl}
+                  alt="Passport"
+                  className="aspect-[35/45] w-full rounded-[2px] border border-slate-200 object-cover"
+                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+                />
+              ))}
+            </div>
+          ) : template === "aadhaar" || template === "pan" || template === "dl" || template === "voter" ? (
+            Array.from({ length: cardsPerA4 }).map((_, rowIdx) => (
+              <div key={rowIdx} className="grid grid-cols-2 gap-1.5">
+                <img
+                  src={frontImageUrl}
+                  alt="Front"
+                  className="aspect-[85.6/54] w-full rounded-[2px] border border-slate-200 object-cover"
+                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+                />
+                {backImageUrl ? (
+                  <img
+                    src={backImageUrl}
+                    alt="Back"
+                    className="aspect-[85.6/54] w-full rounded-[2px] border border-slate-200 object-cover"
+                    style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+                  />
+                ) : (
+                  <div className="aspect-[85.6/54] w-full rounded-[2px] border border-dashed border-slate-200 bg-slate-50" />
+                )}
+              </div>
+            ))
+          ) : (
+            <div className="flex flex-col gap-2">
+              <img
+                src={frontImageUrl}
+                alt="Document Front"
+                className="max-h-24 w-full rounded-[2px] object-contain"
+                style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+              />
+              {backImageUrl && (
+                <img
+                  src={backImageUrl}
+                  alt="Document Back"
+                  className="max-h-24 w-full rounded-[2px] object-contain"
+                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        <span className="text-[11px] font-medium text-slate-600">
+          {template === "passport"
+            ? `A4 sheet · ${passportCount} Passport Photos`
+            : template === "general"
+            ? "A4 sheet · Fit to page preview"
+            : "A4 page · Real ID card size (Front & Back side-by-side)"}
+        </span>
       </div>
 
       {/* Controls */}
