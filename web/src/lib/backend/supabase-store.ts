@@ -362,9 +362,18 @@ export const supabaseStore = {
   async authenticateUser(email: string, password: string): Promise<User | null> {
     await this.ensureSeeded();
     const anon = getAnon();
-    const { data, error } = await anon.auth.signInWithPassword({ email: email.trim(), password });
-    if (error || !data.user) return null;
-    return this.getUserById(data.user.id);
+    let res = await anon.auth.signInWithPassword({ email: email.trim(), password });
+    if (res.error && /api key/i.test(res.error.message)) {
+      res = await getAdmin().auth.signInWithPassword({ email: email.trim(), password });
+    }
+    if (res.error || !res.data.user) {
+      throw new Error(`SupabaseAuth: ${res.error?.message || "No user returned"}`);
+    }
+    const profile = await this.getUserById(res.data.user.id);
+    if (!profile) {
+      throw new Error(`ProfileMissing: user ${res.data.user.id} not found in public.users`);
+    }
+    return profile;
   },
 
   async registerShopkeeper(params: {

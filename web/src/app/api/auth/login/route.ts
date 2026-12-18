@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createUserSessionCookie, SESSION_COOKIE_NAME } from "@/lib/auth";
-import { backendStore } from "@/lib/backend/store";
+import { backendStore, isSupabaseConfigured } from "@/lib/backend/store";
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,7 +10,10 @@ export async function POST(req: NextRequest) {
     }
     const user = await backendStore.authenticateUser(email, password);
     if (!user) {
-      return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+      return NextResponse.json(
+        { error: `Invalid email or password (mode: ${isSupabaseConfigured() ? "supabase" : "local"})` },
+        { status: 401 }
+      );
     }
     const token = createUserSessionCookie(user);
     const res = NextResponse.json({
@@ -29,7 +32,8 @@ export async function POST(req: NextRequest) {
       maxAge: 60 * 60 * 24 * 7,
     });
     return res;
-  } catch {
-    return NextResponse.json({ error: "Login failed" }, { status: 500 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Login failed";
+    return NextResponse.json({ error: msg }, { status: 401 });
   }
 }
