@@ -45,6 +45,27 @@ export default function SuperAdminPage() {
   }, []);
 
   async function updateShop(shopId: string, patch: { status?: ShopStatus; planCode?: SubscriptionPlan["code"] }) {
+    // Optimistic UI update so status/plan changes feel instant
+    setData((prev) => {
+      if (!prev) return prev;
+      const nextPlan = patch.planCode ? prev.plans.find((p) => p.code === patch.planCode) : undefined;
+      const nextShops = prev.shops.map((s) =>
+        s.id === shopId
+          ? {
+              ...s,
+              ...(patch.status ? { status: patch.status } : {}),
+              ...(nextPlan ? { plan: nextPlan } : {}),
+            }
+          : s
+      );
+      return {
+        ...prev,
+        shops: nextShops,
+        activeShops: nextShops.filter((s) => s.status === "active").length,
+        inactiveShops: nextShops.filter((s) => s.status !== "active").length,
+      };
+    });
+
     await fetch(`/api/admin/shops/${shopId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -59,7 +80,19 @@ export default function SuperAdminPage() {
   }
 
   if (loading || !data) {
-    return <div className="p-8 text-sm text-slate-500">Loading Super Admin Dashboard...</div>;
+    return (
+      <div className="min-h-screen bg-slate-50 p-6">
+        <div className="mx-auto max-w-7xl space-y-4 animate-pulse">
+          <div className="h-14 rounded-2xl bg-slate-200" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="h-20 rounded-2xl bg-slate-200" />
+            ))}
+          </div>
+          <div className="h-64 rounded-2xl bg-slate-200" />
+        </div>
+      </div>
+    );
   }
 
   return (

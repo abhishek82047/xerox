@@ -465,9 +465,13 @@ export const supabaseStore = {
 
   async getUserById(id: string): Promise<User | null> {
     const db = getAdmin();
-    const { data: u } = await db.from("users").select("*").eq("id", id).single();
+    const { data: u } = await db.from("users").select("id, email, full_name, phone, role, locale, created_at").eq("id", id).single();
     if (!u) return null;
-    const { data: membership } = await db.from("shop_members").select("shop_id").eq("user_id", id).limit(1).maybeSingle();
+    let shopId: string | undefined;
+    if (u.role !== "super_admin") {
+      const { data: membership } = await db.from("shop_members").select("shop_id").eq("user_id", id).limit(1).maybeSingle();
+      shopId = membership?.shop_id || undefined;
+    }
     return {
       id: u.id,
       email: u.email,
@@ -475,7 +479,7 @@ export const supabaseStore = {
       phone: u.phone || undefined,
       role: u.role,
       locale: u.locale,
-      shopId: membership?.shop_id || undefined,
+      shopId,
       createdAt: u.created_at,
     };
   },
@@ -1120,17 +1124,16 @@ export const supabaseStore = {
   },
 
   async getAdminOverview() {
-    await this.ensureSeeded();
     const db = getAdmin();
     const [{ data: shops }, { data: plans }, { data: subs }, { data: orders }, { data: devices }, { data: payments }, { data: auditLogs }] =
       await Promise.all([
-        db.from("shops").select("*"),
-        db.from("subscription_plans").select("*"),
-        db.from("subscriptions").select("*"),
-        db.from("print_orders").select("id, shop_id, amount_paise, status"),
-        db.from("print_agent_devices").select("*"),
-        db.from("payments").select("*").order("created_at", { ascending: false }).limit(50),
-        db.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(100),
+        db.from("shops").select("id, slug, name, owner_id, status, is_open, brand_color, city, created_at, updated_at"),
+        db.from("subscription_plans").select("id, code, name, description, price_monthly_paise, max_printers, max_monthly_orders, auto_print_enabled, custom_branding_enabled, priority_support, trial_days, is_active"),
+        db.from("subscriptions").select("id, shop_id, plan_id, status, current_period_start, current_period_end, cancel_at_period_end"),
+        db.from("print_orders").select("id, shop_id").limit(5000),
+        db.from("print_agent_devices").select("id, shop_id, device_name, is_online, is_revoked, last_heartbeat_at, created_at"),
+        db.from("payments").select("id, order_id, shop_id, provider, amount_paise, method, status, created_at, updated_at").order("created_at", { ascending: false }).limit(25),
+        db.from("audit_logs").select("id, shop_id, actor_id, actor_role, action, resource_type, resource_id, metadata, created_at").order("created_at", { ascending: false }).limit(30),
       ]);
 
     const mappedPlans = (plans || []).map(mapPlan);
