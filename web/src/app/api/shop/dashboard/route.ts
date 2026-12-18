@@ -1,0 +1,77 @@
+import { NextResponse } from "next/server";
+import QRCode from "qrcode";
+import { getAuthenticatedUser } from "@/lib/auth";
+import { backendStore } from "@/lib/backend/store";
+import { signToken } from "@/lib/security";
+
+export async function GET() {
+  const user = await getAuthenticatedUser();
+  if (!user || !user.shopId) {
+    return NextResponse.json({ error: "Shopkeeper authentication required" }, { status: 401 });
+  }
+
+  const shop = await backendStore.getShopById(user.shopId);
+  if (!shop) {
+    return NextResponse.json({ error: "Shop not found" }, { status: 404 });
+  }
+
+  const orders = await backendStore.listShopOrders(shop.id);
+  const printers = await backendStore.getShopPrinters(shop.id);
+  const pricingRules = await backendStore.getShopPricing(shop.id);
+  const agents = await backendStore.listShopAgents(shop.id);
+  const { subscription, plan } = await backendStore.getShopSubscription(shop.id);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const monthPrefix = todayStr.slice(0, 7);
+
+  const todayOrdersList = orders.filter((o) => o.createdAt.startsWith(todayStr));
+  const monthOrdersList = orders.filter((o) => o.createdAt.startsWith(monthPrefix));
+
+  const isPaidLike = (status: string) =>
+    ["PAID", "QUEUED", "CLAIMED", "PRINT_SUBMITTED", "COMPLETED"].includes(status);
+
+  const metrics = {
+    todayOrders: todayOrdersList.length,
+    pendingOrders: orders.filter((o) => ["CREATED", "UPLOADED", "CONFIGURED", "PAYMENT_PENDING"].includes(o.status)).length,
+    paidOrders: orders.filter((o) => o.status === "PAID" || o.status === "QUEUED").length,
+    printingOrders: orders.filter((o) => ["CLAIMED", "PRINT_SUBMITTED"].includes(o.status)).length,
+    completedOrders: orders.filter((o) => o.status === "COMPLETED").length,
+    failedOrders: orders.filter((o) => o.status === "FAILED").length,
+    todayRevenuePaise: todayOrdersList.filter((o) => isPaidLike(o.status)).reduce((s, o) => s + o.amountPaise, 0),
+    monthlyRevenuePaise: monthOrdersList.filter((o) => isPaidLike(o.status)).reduce((s, o) => s + o.amountPaise, 0),
+    totalPagesPrinted: orders
+      .filter((o) => o.status === "COMPLETED")
+      .reduce((s, o) => s + o.totalPages * o.copies, 0),
+  };
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const shopPortalUrl = `${appUrl}/shop/${shop.slug}`;
+  const qrDataUrl = await QRCode.toDataURL(shopPortalUrl, { width: 400, margin: 2 });
+
+  const enrichedOrders = await Promise.all(
+    orders.map(async (o) => {
+      const files = await backendStore.getOrderFiles(o.id);
+      return {
+        ...o,
+        customerSessionToken: undefined,
+        filesCount: files.length,
+        previewUrl: files[0]
+          ? `/api/files/${files[0].id}?token=${signToken({ sub: files[0].id, purpose: "download", shopId: shop.id }, 300)}`
+          : null,
+      };
+    })
+  );
+
+  return NextResponse.json({
+    shop,
+    subscription,
+    plan,
+    printers,
+    pricingRules,
+    agents: agents.map((a) => ({ ...a, tokenHash: undefined })),
+    metrics,
+    orders: enrichedOrders,
+    shopPortalUrl,
+    qrDataUrl,
+  });
+}

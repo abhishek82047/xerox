@@ -1,0 +1,24 @@
+# Dependencies & Build Artifacts
+node_modules/
+.next/
+out/
+dist/
+build/
+__pycache__/
+*.pyc
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+web/.env.local
+
+# Local dev data
+.local-data/
+web/.local-data/
+agent/.agent_data/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
