@@ -82,14 +82,17 @@ function CustomerShopPortalInner() {
   const [shopData, setShopData] = useState<PublicShopData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Upload & editor state
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [pageCount, setPageCount] = useState(1);
-  const [isPrintReadyPdf, setIsPrintReadyPdf] = useState(false);
+  // Multi-document Print Queue (Cart) + active editor state
+  const [cart, setCart] = useState<Array<{ id: string; file: File; name: string; pageCount: number; isPdf: boolean }>>([]);
   const [frontPreviewUrl, setFrontPreviewUrl] = useState<string | null>(null);
   const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [converting, setConverting] = useState(false);
+
+  const pageCount = Math.max(
+    1,
+    cart.reduce((sum, item) => sum + item.pageCount, 0)
+  );
 
   // Print config
   const [config, setConfig] = useState<PrintConfig>({
@@ -205,9 +208,10 @@ function CustomerShopPortalInner() {
         const blob = await res.blob();
         const pages = Number(res.headers.get("X-Page-Count") || "1");
         const pdfFile = new File([blob], files[0].name.replace(/\.docx$/i, ".pdf"), { type: "application/pdf" });
-        setSelectedFile(pdfFile);
-        setPageCount(pages);
-        setIsPrintReadyPdf(true);
+        setCart((prev) => [
+          ...prev,
+          { id: `${Date.now()}-${Math.random()}`, file: pdfFile, name: pdfFile.name, pageCount: pages, isPdf: true },
+        ]);
         setFrontPreviewUrl(null);
         setShowEditor(false);
       } catch (e) {
@@ -218,14 +222,16 @@ function CustomerShopPortalInner() {
       return;
     }
 
-    // Single PDF
+    // Single PDF -> add to print queue
     if (files.length === 1 && files[0].type === "application/pdf") {
       try {
         const buf = await files[0].arrayBuffer();
         const pdf = await PDFDocument.load(buf, { ignoreEncryption: true });
-        setSelectedFile(files[0]);
-        setPageCount(Math.max(1, pdf.getPageCount()));
-        setIsPrintReadyPdf(true);
+        const pages = Math.max(1, pdf.getPageCount());
+        setCart((prev) => [
+          ...prev,
+          { id: `${Date.now()}-${Math.random()}`, file: files[0], name: files[0].name, pageCount: pages, isPdf: true },
+        ]);
         setFrontPreviewUrl(null);
         setShowEditor(false);
       } catch {
@@ -234,7 +240,7 @@ function CustomerShopPortalInner() {
       return;
     }
 
-    // Multiple files -> merge images/PDFs into a single print-ready PDF
+    // Multiple files -> merge images/PDFs into a single print-ready PDF and add to queue
     if (files.length > 1) {
       setConverting(true);
       try {
@@ -258,10 +264,17 @@ function CustomerShopPortalInner() {
           }
         }
         const pdfBytes = await merged.save();
-        const mergedFile = new File([new Uint8Array(pdfBytes)], "merged-documents.pdf", { type: "application/pdf" });
-        setSelectedFile(mergedFile);
-        setPageCount(merged.getPageCount());
-        setIsPrintReadyPdf(true);
+        const mergedFile = new File([new Uint8Array(pdfBytes)], `batch-${Date.now()}.pdf`, { type: "application/pdf" });
+        setCart((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${Math.random()}`,
+            file: mergedFile,
+            name: `${files.length} combined files`,
+            pageCount: merged.getPageCount(),
+            isPdf: true,
+          },
+        ]);
         setFrontPreviewUrl(null);
         setShowEditor(false);
       } catch {
@@ -272,14 +285,12 @@ function CustomerShopPortalInner() {
       return;
     }
 
-    // Single Image -> open Smart Document Editor
+    // Single Image -> open Smart Document Editor (keeps existing cart items!)
     const f = files[0];
     if (f.type.startsWith("image/")) {
       const url = URL.createObjectURL(f);
-      setSelectedFile(f);
-      setPageCount(1);
-      setIsPrintReadyPdf(false);
       setFrontPreviewUrl(url);
+      setBackPreviewUrl(null);
       setShowEditor(true);
     } else {
       setError("Unsupported file type. Upload PDF, JPG, PNG, WEBP, or DOCX.");
@@ -287,17 +298,26 @@ function CustomerShopPortalInner() {
   }
 
   function handleEditorExport(out: EditorOutput) {
-    setSelectedFile(out.pdfFile);
-    setPageCount(out.pageCount);
-    setIsPrintReadyPdf(true);
-    setFrontPreviewUrl(out.previewDataUrl);
+    setCart((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random()}`,
+        file: out.pdfFile,
+        name: out.pdfFile.name,
+        pageCount: out.pageCount,
+        isPdf: true,
+      },
+    ]);
+    setFrontPreviewUrl(null);
+    setBackPreviewUrl(null);
     setShowEditor(false);
   }
 
-  function handleRemoveDocument() {
-    setSelectedFile(null);
-    setPageCount(1);
-    setIsPrintReadyPdf(false);
+  function handleRemoveCartItem(id: string) {
+    setCart((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function handleCancelEditor() {
     setFrontPreviewUrl(null);
     setBackPreviewUrl(null);
     setShowEditor(false);
@@ -305,7 +325,7 @@ function CustomerShopPortalInner() {
   }
 
   async function handlePlaceOrder(payMode: "online" | "cash") {
-    if (!selectedFile || !shopData) return;
+    if (cart.length === 0 || !shopData) return;
     if (!consentAccepted) {
       setError("Please accept the privacy consent checkbox first.");
       return;
@@ -314,12 +334,32 @@ function CustomerShopPortalInner() {
     setError(null);
 
     try {
+      let finalFile: File;
+      let finalPages = 0;
+
+      if (cart.length === 1) {
+        finalFile = cart[0].file;
+        finalPages = cart[0].pageCount;
+      } else {
+        const merged = await PDFDocument.create();
+        for (const item of cart) {
+          const src = await PDFDocument.load(await item.file.arrayBuffer(), { ignoreEncryption: true });
+          const copied = await merged.copyPages(src, src.getPageIndices());
+          copied.forEach((p) => merged.addPage(p));
+        }
+        const pdfBytes = await merged.save();
+        finalFile = new File([new Uint8Array(pdfBytes)], `scan2print-order-${cart.length}docs.pdf`, {
+          type: "application/pdf",
+        });
+        finalPages = merged.getPageCount();
+      }
+
       const fd = new FormData();
       fd.append("shopSlug", slug);
-      fd.append("file", selectedFile);
+      fd.append("file", finalFile);
       fd.append("printConfig", JSON.stringify(config));
-      fd.append("pageCount", String(pageCount));
-      fd.append("isPrintReadyPdf", String(isPrintReadyPdf));
+      fd.append("pageCount", String(finalPages));
+      fd.append("isPrintReadyPdf", "true");
       fd.append("consentAccepted", "true");
       if (customerName) fd.append("customerName", customerName);
       if (customerPhone) fd.append("customerPhone", customerPhone);
@@ -536,8 +576,9 @@ function CustomerShopPortalInner() {
                 onClick={() => {
                   setCreatedOrder(null);
                   setTracked(null);
-                  setSelectedFile(null);
+                  setCart([]);
                   setFrontPreviewUrl(null);
+                  setBackPreviewUrl(null);
                 }}
               >
                 Print Another Document
@@ -604,23 +645,30 @@ function CustomerShopPortalInner() {
 
               {converting && <p className="text-xs text-blue-600">Preparing print-ready PDF...</p>}
 
-              {selectedFile && !showEditor && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 p-3 text-xs">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <FileCheck2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <span className="font-medium truncate">{selectedFile.name}</span>
-                    <Badge>{pageCount} pg</Badge>
-                    {isPrintReadyPdf && <Badge variant="success">Print-Ready PDF</Badge>}
+              {cart.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>Print List ({cart.length} document{cart.length > 1 ? "s" : ""} · {pageCount} pg total)</span>
+                    <span className="text-[11px] font-normal text-blue-600">+ Add more files above</span>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {frontPreviewUrl && (
-                      <Button size="sm" variant="outline" onClick={() => setShowEditor(true)}>
-                        Edit
-                      </Button>
-                    )}
-                    <Button size="sm" variant="danger" onClick={handleRemoveDocument} aria-label="Delete document">
-                      <Trash2 className="h-3.5 w-3.5" /> Delete
-                    </Button>
+                  <div className="space-y-1.5">
+                    {cart.map((item, idx) => (
+                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-white p-2 border border-slate-200">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <FileCheck2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                          <span className="font-medium truncate">{idx + 1}. {item.name}</span>
+                          <Badge>{item.pageCount} pg</Badge>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCartItem(item.id)}
+                          className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 shrink-0"
+                          aria-label="Delete document"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -632,9 +680,9 @@ function CustomerShopPortalInner() {
                     backImageUrl={backPreviewUrl}
                     onBackImageUpload={(bf) => setBackPreviewUrl(URL.createObjectURL(bf))}
                     onRemoveBackImage={() => setBackPreviewUrl(null)}
-                    onRemoveDocument={handleRemoveDocument}
+                    onRemoveDocument={handleCancelEditor}
                     onExportPdf={handleEditorExport}
-                    onCancel={() => setShowEditor(false)}
+                    onCancel={handleCancelEditor}
                   />
                 </div>
               )}
@@ -849,7 +897,7 @@ function CustomerShopPortalInner() {
               <div className="grid grid-cols-1 gap-2.5">
                 <Button
                   size="lg"
-                  disabled={!selectedFile || !shopData.acceptingOrders || submitting}
+                  disabled={cart.length === 0 || !shopData.acceptingOrders || submitting}
                   onClick={() => handlePlaceOrder("cash")}
                 >
                   <Wallet className="h-4 w-4" />
@@ -859,7 +907,7 @@ function CustomerShopPortalInner() {
                   <Button
                     size="lg"
                     variant="outline"
-                    disabled={!selectedFile || !shopData.acceptingOrders || submitting}
+                    disabled={cart.length === 0 || !shopData.acceptingOrders || submitting}
                     onClick={() => handlePlaceOrder("online")}
                   >
                     <CreditCard className="h-4 w-4" />
