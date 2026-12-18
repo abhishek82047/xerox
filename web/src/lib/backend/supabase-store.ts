@@ -23,15 +23,28 @@ import type {
 import { calculateOrderPrice } from "../pricing";
 import { sha256Hex } from "../security";
 
+function normalizeSupabaseUrl(raw: string | undefined): string {
+  const cleaned = (raw || "").trim().replace(/^["']|["']$/g, "");
+  try {
+    return new URL(cleaned).origin;
+  } catch {
+    return cleaned.replace(/\/+$/, "");
+  }
+}
+
+function cleanEnv(raw: string | undefined): string {
+  return (raw || "").trim().replace(/^["']|["']$/g, "");
+}
+
 function getAdmin(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+  const url = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const key = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 function getAnon(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+  const url = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const key = cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) || cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
