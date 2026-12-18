@@ -392,11 +392,40 @@ export default function ShopkeeperDashboardPage() {
                 <Button size="sm" onClick={generatePairingCode}>Generate Pairing Code</Button>
               </div>
               {pairingInfo && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm dark:border-blue-900 dark:bg-blue-950/60">
+                <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm">
                   Pairing Code: <strong className="font-mono text-lg tracking-widest">{pairingInfo.pairingCode}</strong>
                   <p className="text-xs text-slate-500">Enter this code in the Windows Local Print Agent within 10 minutes.</p>
                 </div>
               )}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+                <p className="font-semibold text-slate-800">Install on Shop Windows PC:</p>
+                <ol className="list-decimal list-inside space-y-1 text-slate-600">
+                  <li>
+                    Download &amp; run{" "}
+                    <a
+                      href="https://github.com/abhishek82047/xerox/releases/latest/download/Scan2PrintAgent.exe"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-blue-600 hover:underline"
+                    >
+                      Scan2PrintAgent.exe
+                    </a>
+                  </li>
+                  <li>
+                    Install{" "}
+                    <a
+                      href="https://www.sumatrapdfreader.org/download-free-pdf-viewer"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-blue-600 hover:underline"
+                    >
+                      SumatraPDF
+                    </a>{" "}
+                    (required for silent Windows printing)
+                  </li>
+                  <li>Enter your Server URL &amp; the Pairing Code above, then select your default printer.</li>
+                </ol>
+              </div>
               <div className="space-y-2">
                 {data.agents.map((ag) => (
                   <div key={ag.id} className="flex items-center justify-between rounded-xl border p-3 text-sm dark:border-slate-800">

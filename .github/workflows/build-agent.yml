@@ -1,0 +1,53 @@
+name: Build Windows Print Agent (.exe)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/build-agent.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        working-directory: agent
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build Scan2PrintAgent.exe with PyInstaller
+        working-directory: agent
+        run: pyinstaller Scan2PrintAgent.spec
+
+      - name: Upload Scan2PrintAgent.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scan2PrintAgent-Windows
+          path: agent/dist/Scan2PrintAgent.exe
+
+      - name: Publish Release with Scan2PrintAgent.exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: agent-latest
+          name: Scan2Print Windows Print Agent
+          body: |
+            Latest Windows Local Print Agent executable (`Scan2PrintAgent.exe`).
+            1. Install SumatraPDF (https://www.sumatrapdfreader.org/download-free-pdf-viewer) on the shop Windows PC.
+            2. Run `Scan2PrintAgent.exe`.
+            3. Enter your Scan2Print Server URL and the 6-character Pairing Code from Dashboard -> Print Agents.
+          files: agent/dist/Scan2PrintAgent.exe
+          make_latest: true
