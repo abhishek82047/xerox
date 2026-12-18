@@ -365,6 +365,93 @@ export const supabaseStore = {
     return this.getUserById(data.user.id);
   },
 
+  async registerShopkeeper(params: {
+    fullName: string;
+    email: string;
+    password: string;
+    shopName: string;
+    city?: string;
+    phone?: string;
+  }): Promise<User> {
+    await this.ensureSeeded();
+    const db = getAdmin();
+    const cleanEmail = params.email.trim().toLowerCase();
+
+    const { data: createdAuth, error: authErr } = await db.auth.admin.createUser({
+      email: cleanEmail,
+      password: params.password,
+      email_confirm: true,
+    });
+    if (authErr || !createdAuth.user) {
+      throw new Error(authErr?.message || "Email is already registered or invalid");
+    }
+
+    const userId = createdAuth.user.id;
+    await db.from("users").insert({
+      id: userId,
+      email: cleanEmail,
+      full_name: params.fullName.trim(),
+      phone: params.phone?.trim() || null,
+      role: "shop_owner",
+      locale: "en",
+    });
+
+    const baseSlug = params.shopName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "print-shop";
+    const { data: existingSlug } = await db.from("shops").select("id").eq("slug", baseSlug).maybeSingle();
+    const slug = existingSlug ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}` : baseSlug;
+
+    const { data: shopRow, error: shopErr } = await db
+      .from("shops")
+      .insert({
+        slug,
+        name: params.shopName.trim(),
+        owner_id: userId,
+        status: "active",
+        is_open: true,
+        city: params.city?.trim() || null,
+        phone: params.phone?.trim() || null,
+        auto_print_enabled: true,
+      })
+      .select()
+      .single();
+    if (shopErr || !shopRow) throw new Error(shopErr?.message || "Failed to create shop");
+
+    await db.from("shop_members").insert({ shop_id: shopRow.id, user_id: userId, role: "owner" });
+
+    const { data: trialPlan } = await db.from("subscription_plans").select("*").eq("code", "free_trial").maybeSingle();
+    if (trialPlan) {
+      await db.from("subscriptions").insert({
+        shop_id: shopRow.id,
+        plan_id: trialPlan.id,
+        status: "trialing",
+      });
+    }
+
+    await db.from("printers").insert({
+      shop_id: shopRow.id,
+      name: "Main Shop Printer",
+      system_name: "Scan2Print Virtual Simulator",
+      is_default: true,
+      is_online: true,
+      supports_color: true,
+      supports_duplex: true,
+      supported_sizes: ["A4", "A3", "A5", "Legal"],
+    });
+
+    await db.from("pricing_rules").insert([
+      { shop_id: shopRow.id, paper_size: "A4", color_mode: "bw", duplex_mode: "single", price_per_page_paise: 200, bulk_threshold_pages: 25, bulk_price_per_page_paise: 150 },
+      { shop_id: shopRow.id, paper_size: "A4", color_mode: "bw", duplex_mode: "double", price_per_page_paise: 150 },
+      { shop_id: shopRow.id, paper_size: "A4", color_mode: "color", duplex_mode: "single", price_per_page_paise: 1000 },
+      { shop_id: shopRow.id, paper_size: "A3", color_mode: "bw", duplex_mode: "single", price_per_page_paise: 500 },
+      { shop_id: shopRow.id, paper_size: "Legal", color_mode: "bw", duplex_mode: "single", price_per_page_paise: 300 },
+    ]);
+
+    return (await this.getUserById(userId))!;
+  },
+
   async getUserById(id: string): Promise<User | null> {
     const db = getAdmin();
     const { data: u } = await db.from("users").select("*").eq("id", id).single();

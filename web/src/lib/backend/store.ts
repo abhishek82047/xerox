@@ -363,6 +363,96 @@ export const localStore = {
     return user;
   },
 
+  registerShopkeeper(params: {
+    fullName: string;
+    email: string;
+    password: string;
+    shopName: string;
+    city?: string;
+    phone?: string;
+  }): User {
+    const db = readDb();
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (db.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      throw new Error("Email is already registered");
+    }
+    const now = new Date().toISOString();
+    const userId = crypto.randomUUID();
+    const shopId = crypto.randomUUID();
+    const baseSlug = params.shopName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "print-shop";
+    const slug = db.shops.some((s) => s.slug === baseSlug) ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}` : baseSlug;
+
+    const user: User = {
+      id: userId,
+      email: cleanEmail,
+      fullName: params.fullName.trim(),
+      phone: params.phone?.trim(),
+      role: "shop_owner",
+      locale: "en",
+      passwordHash: sha256Hex(params.password),
+      shopId,
+      createdAt: now,
+    };
+    db.users.push(user);
+
+    db.shops.push({
+      id: shopId,
+      slug,
+      name: params.shopName.trim(),
+      ownerId: userId,
+      status: "active",
+      isOpen: true,
+      brandColor: "#2563eb",
+      city: params.city?.trim(),
+      phone: params.phone?.trim(),
+      openingHours: { mon_sat: "09:00 - 21:00" },
+      autoPrintEnabled: true,
+      maxUploadSizeMb: 20,
+      maxCopiesPerOrder: 50,
+      completedRetentionMinutes: 0,
+      failedRetentionMinutes: 60,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const trialPlan = db.subscriptionPlans.find((p) => p.code === "free_trial") || db.subscriptionPlans[0];
+    if (trialPlan) {
+      db.subscriptions.push({
+        id: crypto.randomUUID(),
+        shopId,
+        planId: trialPlan.id,
+        planCode: trialPlan.code,
+        status: "trialing",
+        currentPeriodStart: now,
+        currentPeriodEnd: new Date(Date.now() + 14 * 86400_000).toISOString(),
+        cancelAtPeriodEnd: false,
+      });
+    }
+
+    db.printers.push({
+      id: crypto.randomUUID(),
+      shopId,
+      name: "Main Shop Printer",
+      systemName: "Scan2Print Virtual Simulator",
+      isDefault: true,
+      isOnline: true,
+      supportsColor: true,
+      supportsDuplex: true,
+      supportedSizes: ["A4", "A3", "A5", "Legal"],
+      spoolerStatus: "ready",
+      lastStatusAt: now,
+    });
+
+    db.pricingRules.push(
+      { id: crypto.randomUUID(), shopId, paperSize: "A4", colorMode: "bw", duplexMode: "single", pricePerPagePaise: 200, bulkThresholdPages: 25, bulkPricePerPagePaise: 150, isActive: true },
+      { id: crypto.randomUUID(), shopId, paperSize: "A4", colorMode: "bw", duplexMode: "double", pricePerPagePaise: 150, isActive: true },
+      { id: crypto.randomUUID(), shopId, paperSize: "A4", colorMode: "color", duplexMode: "single", pricePerPagePaise: 1000, isActive: true }
+    );
+
+    writeDb(db);
+    return user;
+  },
+
   getUserById(id: string): User | null {
     return readDb().users.find((u) => u.id === id) || null;
   },
@@ -1103,6 +1193,9 @@ export const localStore = {
 export const backendStore = {
   authenticateUser: async (email: string, password: string) =>
     isSupabaseConfigured() ? supabaseStore.authenticateUser(email, password) : localStore.authenticateUser(email, password),
+
+  registerShopkeeper: async (params: Parameters<typeof localStore.registerShopkeeper>[0]) =>
+    isSupabaseConfigured() ? supabaseStore.registerShopkeeper(params) : localStore.registerShopkeeper(params),
 
   getUserById: async (id: string) =>
     isSupabaseConfigured() ? supabaseStore.getUserById(id) : localStore.getUserById(id),
