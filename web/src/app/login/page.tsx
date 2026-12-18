@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Lock, Printer, Shield } from "lucide-react";
+import { ArrowLeft, Lock, Printer } from "lucide-react";
 import { Button, Card } from "@/components/ui";
 
 export default function LoginPage() {
@@ -24,7 +25,7 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Login failed");
+        setError(data.error || "Invalid email or password");
         return;
       }
       if (data.user.role === "super_admin") {
@@ -33,14 +34,19 @@ export default function LoginPage() {
         router.push("/dashboard");
       }
     } catch {
-      setError("Network error");
+      setError("Network error. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4 dark:bg-slate-950">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-4 text-slate-900">
+      <div className="mb-4 w-full max-w-md">
+        <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Scan2Print
+        </Link>
+      </div>
       <Card className="w-full max-w-md p-6 space-y-5">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
@@ -48,25 +54,26 @@ export default function LoginPage() {
           </div>
           <div>
             <h1 className="text-xl font-bold">Scan2Print Sign In</h1>
-            <p className="text-xs text-slate-500">Shopkeeper & Platform Admin Portal</p>
+            <p className="text-xs text-slate-500">Shopkeeper &amp; Business Portal</p>
           </div>
         </div>
 
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleLogin} className="space-y-3">
+        <form onSubmit={handleLogin} className="space-y-3.5">
           <div>
             <label className="text-xs font-medium text-slate-600">Email</label>
             <input
               type="email"
               required
+              placeholder="you@yourshop.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
             />
           </div>
           <div>
@@ -74,55 +81,17 @@ export default function LoginPage() {
             <input
               type="password"
               required
+              placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
             />
           </div>
-          <Button type="submit" className="w-full" disabled={loading}>
+          <Button type="submit" className="w-full" size="lg" disabled={loading}>
             <Lock className="h-4 w-4" />
             {loading ? "Signing in..." : "Sign In"}
           </Button>
         </form>
-
-        <div className="border-t border-slate-200 pt-4 dark:border-slate-800 space-y-2">
-          <p className="text-xs font-medium text-slate-500">Development Demo Accounts:</p>
-          <div className="grid grid-cols-1 gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setEmail("sharma@scan2print.dev");
-                setPassword("DemoShop123!");
-              }}
-            >
-              Shopkeeper 1 (Sharma Xerox)
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setEmail("campus@scan2print.dev");
-                setPassword("DemoShop123!");
-              }}
-            >
-              Shopkeeper 2 (Campus Print Hub)
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setEmail("admin@scan2print.dev");
-                setPassword("DemoAdmin123!");
-              }}
-            >
-              <Shield className="h-3.5 w-3.5" /> Super Admin
-            </Button>
-          </div>
-        </div>
       </Card>
     </div>
   );
