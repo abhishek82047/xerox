@@ -1,10 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { backendStore } from "@/lib/backend/store";
 import { signToken } from "@/lib/security";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user || !user.shopId) {
     return NextResponse.json({ error: "Shopkeeper authentication required" }, { status: 401 });
@@ -44,7 +44,12 @@ export async function GET() {
       .reduce((s, o) => s + o.totalPages * o.copies, 0),
   };
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  const proto = req.headers.get("x-forwarded-proto") || (host?.includes("localhost") ? "http" : "https");
+  const requestOrigin = host ? `${proto}://${host}` : null;
+  const envUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const safeEnvUrl = envUrl && !envUrl.includes("supabase.co") ? envUrl.replace(/\/+$/, "") : null;
+  const appUrl = requestOrigin || safeEnvUrl || "http://localhost:3000";
   const shopPortalUrl = `${appUrl}/shop/${shop.slug}`;
   const qrDataUrl = await QRCode.toDataURL(shopPortalUrl, { width: 400, margin: 2 });
 
