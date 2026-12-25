@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
@@ -69,7 +69,7 @@ export default function ShopkeeperDashboardPage() {
     failedRetentionMinutes: 60,
   });
   const [pricingForm, setPricingForm] = useState<PricingRule[]>([]);
-  const [formInitialized, setFormInitialized] = useState(false);
+  const formInitializedRef = useRef(false);
 
   async function fetchDashboard() {
     try {
@@ -81,7 +81,7 @@ export default function ShopkeeperDashboardPage() {
       if (res.ok) {
         const json = (await res.json()) as DashboardResponse;
         setData(json);
-        if (!formInitialized) {
+        if (!formInitializedRef.current) {
           setShopForm({
             name: json.shop.name || "",
             address: json.shop.address || "",
@@ -96,7 +96,7 @@ export default function ShopkeeperDashboardPage() {
             failedRetentionMinutes: json.shop.failedRetentionMinutes || 60,
           });
           setPricingForm(json.pricingRules || []);
-          setFormInitialized(true);
+          formInitializedRef.current = true;
         }
       }
     } finally {
@@ -655,7 +655,7 @@ export default function ShopkeeperDashboardPage() {
                 setSavingSettings(true);
                 setSettingsSavedMsg(null);
                 try {
-                  await fetch("/api/shop/settings", {
+                  const res = await fetch("/api/shop/settings", {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -676,7 +676,20 @@ export default function ShopkeeperDashboardPage() {
                       pricingRules: pricingForm,
                     }),
                   });
-                  await fetchDashboard();
+                  const updated = await res.json();
+                  if (!res.ok) {
+                    setSettingsSavedMsg(updated.error || "Save failed");
+                    return;
+                  }
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          shop: updated.shop || prev.shop,
+                          pricingRules: updated.pricingRules || prev.pricingRules,
+                        }
+                      : prev
+                  );
                   setSettingsSavedMsg("Saved ✓");
                   setTimeout(() => setSettingsSavedMsg(null), 3000);
                 } finally {
