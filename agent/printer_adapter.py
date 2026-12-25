@@ -162,7 +162,8 @@ def submit_pdf_to_printer(
     ]
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, creationflags=creation_flags)
         if proc.returncode != 0:
             return False, "", proc.stderr.strip() or f"SumatraPDF exited with code {proc.returncode}"
         spool_id = f"WIN-{uuid.uuid4().hex[:8].upper()}"

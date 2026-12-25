@@ -2,6 +2,7 @@
 
 import os
 import sys
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -178,31 +179,42 @@ class Scan2PrintDesktopApp:
         save_config(self.worker.cfg)
 
     def on_test_print(self):
-        # Create a minimal valid 1-page PDF for test printing
-        test_pdf = str(TEMP_DIR / "scan2print_test_page.pdf")
-        minimal_pdf = (
-            b"%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
-            b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
-            b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>endobj\n"
-            b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n"
-            b"trailer<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n"
-        )
-        with open(test_pdf, "wb") as fh:
-            fh.write(minimal_pdf)
-        try:
-            ok, spool_id, err = submit_pdf_to_printer(
-                test_pdf,
-                self.cmb_printer.get(),
-                {"copies": 1, "colorMode": "bw", "duplexMode": "single", "paperSize": "A4"},
-                simulation_mode=bool(self.var_sim.get()),
+        printer_name = self.cmb_printer.get()
+        sim_mode = bool(self.var_sim.get())
+        self.worker.log(f"Sending test print to {printer_name}...")
+
+        def _run():
+            test_pdf = str(TEMP_DIR / "scan2print_test_page.pdf")
+            minimal_pdf = (
+                b"%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+                b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+                b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>endobj\n"
+                b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n"
+                b"trailer<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n"
             )
-            if ok:
-                messagebox.showinfo("Test Print", f"Test print submitted! Spooler ID: {spool_id}")
-            else:
-                messagebox.showerror("Test Print Failed", err or "Unknown error")
-        finally:
-            if os.path.exists(test_pdf):
-                os.remove(test_pdf)
+            with open(test_pdf, "wb") as fh:
+                fh.write(minimal_pdf)
+            try:
+                ok, spool_id, err = submit_pdf_to_printer(
+                    test_pdf,
+                    printer_name,
+                    {"copies": 1, "colorMode": "bw", "duplexMode": "single", "paperSize": "A4"},
+                    simulation_mode=sim_mode,
+                )
+                if ok:
+                    self.worker.log(f"Test print sent! Spooler ID: {spool_id}")
+                    self.root.after(0, lambda: messagebox.showinfo("Test Print", f"Test print submitted! Spooler ID: {spool_id}"))
+                else:
+                    self.worker.log(f"Test print failed: {err}", is_error=True)
+                    self.root.after(0, lambda: messagebox.showerror("Test Print Failed", err or "Unknown error"))
+            finally:
+                if os.path.exists(test_pdf):
+                    try:
+                        os.remove(test_pdf)
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def on_close(self):
         self.worker.stop()
