@@ -22,11 +22,32 @@ export async function POST(req: NextRequest) {
       method: "cash_counter",
     });
 
+    // If shop has Auto-Approve Cash (COD) enabled, auto-confirm & queue for immediate auto-print
+    const shop = await backendStore.getShopById(order.shopId);
+    const autoApproveCash = shop?.openingHours?._autoApproveCash === "true";
+    if (autoApproveCash) {
+      await backendStore.markPaymentCaptured({
+        orderId: order.id,
+        actorType: "system",
+      });
+      await backendStore.transitionOrderStatus(
+        order.id,
+        "QUEUED",
+        "system",
+        undefined,
+        "Auto-approved Cash (COD) order",
+        { cashApprovedAt: new Date().toISOString() }
+      );
+    }
+
     return NextResponse.json({
       ok: true,
+      autoApproved: autoApproveCash,
       order: await backendStore.getOrderById(order.id),
       payment,
-      message: "Cash order created. Please pay at the shop counter for print approval.",
+      message: autoApproveCash
+        ? "Order queued for automatic printing!"
+        : "Cash order created. Please pay at the shop counter for print approval.",
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cash order creation failed";

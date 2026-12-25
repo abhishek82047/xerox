@@ -551,6 +551,7 @@ export const supabaseStore = {
     if (patch.maxCopiesPerOrder !== undefined) updateRow.max_copies_per_order = patch.maxCopiesPerOrder;
     if (patch.failedRetentionMinutes !== undefined) updateRow.failed_retention_minutes = patch.failedRetentionMinutes;
     if (patch.brandColor !== undefined) updateRow.brand_color = patch.brandColor;
+    if (patch.openingHours !== undefined) updateRow.opening_hours = patch.openingHours;
 
     const { data } = await db.from("shops").update(updateRow).eq("id", shopId).select().single();
     await db.from("audit_logs").insert({

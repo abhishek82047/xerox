@@ -156,35 +156,89 @@ export default function ShopkeeperDashboardPage() {
   async function downloadQrPosterPdf() {
     if (!data) return;
     const pdf = await PDFDocument.create();
-    const page = pdf.addPage([595.28, 841.89]); // A4
+    const pageW = 595.28;
+    const pageH = 841.89;
+    const page = pdf.addPage([pageW, pageH]); // A4
     const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
     const font = await pdf.embedFont(StandardFonts.Helvetica);
 
-    page.drawRectangle({ x: 30, y: 30, width: 535.28, height: 781.89, borderColor: rgb(0.15, 0.39, 0.92), borderWidth: 3 });
-    page.drawText("SCAN2PRINT", { x: 215, y: 760, size: 24, font: fontBold, color: rgb(0.15, 0.39, 0.92) });
-    page.drawText(data.shop.name, { x: 60, y: 715, size: 20, font: fontBold, color: rgb(0.06, 0.09, 0.16) });
-    page.drawText("Scan QR to Upload & Print Instantly — No App Required", { x: 60, y: 685, size: 12, font, color: rgb(0.3, 0.35, 0.45) });
+    const centerX = (text: string, size: number, f: typeof font) =>
+      (pageW - f.widthOfTextAtSize(text, size)) / 2;
+
+    // Soft page background & outer border
+    page.drawRectangle({ x: 0, y: 0, width: pageW, height: pageH, color: rgb(0.97, 0.98, 1) });
+    page.drawRectangle({ x: 24, y: 24, width: pageW - 48, height: pageH - 48, color: rgb(1, 1, 1), borderColor: rgb(0.85, 0.89, 0.96), borderWidth: 1.5 });
+
+    // Top Blue Header Banner
+    page.drawRectangle({ x: 24, y: pageH - 165, width: pageW - 48, height: 141, color: rgb(0.11, 0.25, 0.69) });
+
+    const brandText = "SCAN2PRINT";
+    page.drawText(brandText, { x: centerX(brandText, 13, fontBold), y: pageH - 58, size: 13, font: fontBold, color: rgb(0.75, 0.86, 1) });
+
+    const shopTitle = data.shop.name.slice(0, 32);
+    page.drawText(shopTitle, { x: centerX(shopTitle, 26, fontBold), y: pageH - 98, size: 26, font: fontBold, color: rgb(1, 1, 1) });
+
+    const subTitle = "Scan QR to Upload, Edit IDs & Print Instantly - No App Needed";
+    page.drawText(subTitle, { x: centerX(subTitle, 11, font), y: pageH - 128, size: 11, font, color: rgb(0.88, 0.93, 1) });
+
+    // Centered QR Card Frame
+    const qrBoxSize = 310;
+    const qrBoxX = (pageW - qrBoxSize) / 2;
+    const qrBoxY = 310;
+    page.drawRectangle({
+      x: qrBoxX,
+      y: qrBoxY,
+      width: qrBoxSize,
+      height: qrBoxSize,
+      color: rgb(1, 1, 1),
+      borderColor: rgb(0.15, 0.39, 0.92),
+      borderWidth: 2.5,
+    });
 
     const qrBase64 = data.qrDataUrl.split(",")[1];
     const qrBytes = Uint8Array.from(atob(qrBase64), (c) => c.charCodeAt(0));
     const qrImg = await pdf.embedPng(qrBytes);
-    page.drawImage(qrImg, { x: 147, y: 330, width: 300, height: 300 });
+    page.drawImage(qrImg, { x: qrBoxX + 20, y: qrBoxY + 20, width: qrBoxSize - 40, height: qrBoxSize - 40 });
 
-    page.drawText("1. Scan QR Code   2. Upload PDF/Photo   3. Pay UPI/Cash   4. Collect Print", {
-      x: 75,
-      y: 280,
-      size: 12,
-      font: fontBold,
-      color: rgb(0.1, 0.1, 0.1),
+    // Scan Pill
+    const scanBadge = "POINT YOUR PHONE CAMERA HERE";
+    page.drawRectangle({ x: (pageW - 230) / 2, y: 270, width: 230, height: 26, color: rgb(0.15, 0.39, 0.92) });
+    page.drawText(scanBadge, { x: centerX(scanBadge, 10, fontBold), y: 279, size: 10, font: fontBold, color: rgb(1, 1, 1) });
+
+    // 4 Step Boxes
+    const steps = [
+      { num: "1", title: "Scan QR" },
+      { num: "2", title: "Upload / Crop" },
+      { num: "3", title: "Pay Cash / UPI" },
+      { num: "4", title: "Collect Print" },
+    ];
+    const boxW = 115;
+    const gap = 12;
+    const totalStepsW = boxW * 4 + gap * 3;
+    const startX = (pageW - totalStepsW) / 2;
+    steps.forEach((st, idx) => {
+      const bx = startX + idx * (boxW + gap);
+      page.drawRectangle({
+        x: bx,
+        y: 175,
+        width: boxW,
+        height: 68,
+        color: rgb(0.96, 0.97, 0.99),
+        borderColor: rgb(0.86, 0.9, 0.96),
+        borderWidth: 1,
+      });
+      page.drawText(st.num, { x: bx + (boxW - fontBold.widthOfTextAtSize(st.num, 18)) / 2, y: 215, size: 18, font: fontBold, color: rgb(0.15, 0.39, 0.92) });
+      page.drawText(st.title, { x: bx + (boxW - fontBold.widthOfTextAtSize(st.title, 10)) / 2, y: 192, size: 10, font: fontBold, color: rgb(0.1, 0.15, 0.25) });
     });
-    page.drawText(`Portal URL: ${data.shopPortalUrl}`, { x: 75, y: 245, size: 10, font, color: rgb(0.3, 0.35, 0.45) });
-    page.drawText("Privacy: Uploaded documents are automatically deleted after printing.", {
-      x: 95,
-      y: 70,
-      size: 10,
-      font,
-      color: rgb(0.05, 0.5, 0.3),
-    });
+
+    // Portal URL
+    const urlText = data.shopPortalUrl;
+    page.drawText(urlText, { x: centerX(urlText, 9.5, font), y: 135, size: 9.5, font, color: rgb(0.35, 0.42, 0.52) });
+
+    // Privacy Footer Bar
+    page.drawRectangle({ x: 48, y: 52, width: pageW - 96, height: 42, color: rgb(0.92, 0.99, 0.95), borderColor: rgb(0.65, 0.92, 0.78), borderWidth: 1 });
+    const privText = "100% Privacy: Uploaded documents are automatically deleted right after printing.";
+    page.drawText(privText, { x: centerX(privText, 10, fontBold), y: 69, size: 10, font: fontBold, color: rgb(0.04, 0.45, 0.26) });
 
     const bytes = await pdf.save();
     const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
@@ -238,6 +292,21 @@ export default function ShopkeeperDashboardPage() {
               disabled={savingSettings}
             >
               Auto-Print: {data.shop.autoPrintEnabled ? "ON" : "OFF"}
+            </Button>
+            <Button
+              size="sm"
+              variant={data.shop.openingHours?._autoApproveCash === "true" ? "primary" : "outline"}
+              onClick={() =>
+                toggleShopSetting({
+                  openingHours: {
+                    ...(data.shop.openingHours || {}),
+                    _autoApproveCash: data.shop.openingHours?._autoApproveCash === "true" ? "false" : "true",
+                  },
+                })
+              }
+              disabled={savingSettings}
+            >
+              Auto-Cash: {data.shop.openingHours?._autoApproveCash === "true" ? "ON" : "OFF"}
             </Button>
             <Button size="sm" variant="ghost" onClick={fetchDashboard}>
               <RefreshCw className="h-4 w-4" />
