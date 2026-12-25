@@ -642,18 +642,37 @@ export function SmartDocumentEditor({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-600">
             <span className="font-medium">1. Drag corners to crop: <strong>{selectedItem.label}</strong></span>
-            <button
-              type="button"
-              onClick={() => {
-                const img = imgCacheRef.current.get(selectedItem.srcUrl);
-                if (!img) return;
-                const { corners } = detectEdgesForImage(img);
-                updateItem(selectedItem.id, (prev) => ({ ...prev, corners }));
-              }}
-              className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
-            >
-              <Crop className="h-3.5 w-3.5" /> Auto-Crop
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  updateItem(selectedItem.id, (prev) => ({
+                    ...prev,
+                    corners: [
+                      { x: 0.01, y: 0.01 },
+                      { x: 0.99, y: 0.01 },
+                      { x: 0.99, y: 0.99 },
+                      { x: 0.01, y: 0.99 },
+                    ],
+                  }))
+                }
+                className="font-medium text-slate-500 hover:text-slate-800"
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const img = imgCacheRef.current.get(selectedItem.srcUrl);
+                  if (!img) return;
+                  const { corners } = detectEdgesForImage(img);
+                  updateItem(selectedItem.id, (prev) => ({ ...prev, corners }));
+                }}
+                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
+              >
+                <Crop className="h-3.5 w-3.5" /> Auto-Crop
+              </button>
+            </div>
           </div>
           <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
             <canvas
@@ -662,7 +681,7 @@ export function SmartDocumentEditor({
               onPointerMove={handleCropPointerMove}
               onPointerUp={() => setActiveCorner(null)}
               onPointerCancel={() => setActiveCorner(null)}
-              className="block max-h-[250px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
+              className="block h-auto w-auto max-h-[260px] max-w-full touch-none rounded-lg cursor-crosshair"
             />
           </div>
         </div>
