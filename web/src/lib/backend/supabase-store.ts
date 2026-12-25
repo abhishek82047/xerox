@@ -545,6 +545,10 @@ export const supabaseStore = {
     const db = getAdmin();
     const updateRow: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (patch.name !== undefined) updateRow.name = patch.name;
+    if (patch.address !== undefined) updateRow.address = patch.address;
+    if (patch.city !== undefined) updateRow.city = patch.city;
+    if (patch.phone !== undefined) updateRow.phone = patch.phone;
+    if (patch.logoUrl !== undefined) updateRow.logo_url = patch.logoUrl;
     if (patch.isOpen !== undefined) updateRow.is_open = patch.isOpen;
     if (patch.autoPrintEnabled !== undefined) updateRow.auto_print_enabled = patch.autoPrintEnabled;
     if (patch.maxUploadSizeMb !== undefined) updateRow.max_upload_size_mb = patch.maxUploadSizeMb;

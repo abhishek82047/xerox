@@ -53,6 +53,23 @@ export default function ShopkeeperDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [pairingInfo, setPairingInfo] = useState<{ pairingCode: string; expiresAt: string } | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
+
+  const [shopForm, setShopForm] = useState({
+    name: "",
+    address: "",
+    city: "",
+    phone: "",
+    brandColor: "#2563eb",
+    logoUrl: "",
+    monSatHours: "09:00 - 21:00",
+    sunHours: "10:00 - 18:00",
+    maxUploadSizeMb: 20,
+    maxCopiesPerOrder: 50,
+    failedRetentionMinutes: 60,
+  });
+  const [pricingForm, setPricingForm] = useState<PricingRule[]>([]);
+  const [formInitialized, setFormInitialized] = useState(false);
 
   async function fetchDashboard() {
     try {
@@ -62,7 +79,25 @@ export default function ShopkeeperDashboardPage() {
         return;
       }
       if (res.ok) {
-        setData(await res.json());
+        const json = (await res.json()) as DashboardResponse;
+        setData(json);
+        if (!formInitialized) {
+          setShopForm({
+            name: json.shop.name || "",
+            address: json.shop.address || "",
+            city: json.shop.city || "",
+            phone: json.shop.phone || "",
+            brandColor: json.shop.brandColor || "#2563eb",
+            logoUrl: json.shop.logoUrl || "",
+            monSatHours: json.shop.openingHours?.mon_sat || "09:00 - 21:00",
+            sunHours: json.shop.openingHours?.sun || "10:00 - 18:00",
+            maxUploadSizeMb: json.shop.maxUploadSizeMb || 20,
+            maxCopiesPerOrder: json.shop.maxCopiesPerOrder || 50,
+            failedRetentionMinutes: json.shop.failedRetentionMinutes || 60,
+          });
+          setPricingForm(json.pricingRules || []);
+          setFormInitialized(true);
+        }
       }
     } finally {
       setLoading(false);
@@ -605,49 +640,210 @@ export default function ShopkeeperDashboardPage() {
 
         {/* Settings Tab */}
         {tab === "settings" && (
-          <Card className="p-5 space-y-4">
-            <h2 className="font-semibold">Shop Limits, Retention & Pricing</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-              <label className="space-y-1">
-                <span className="text-xs text-slate-500">Max Upload (MB)</span>
-                <input
-                  type="number"
-                  defaultValue={data.shop.maxUploadSizeMb}
-                  onBlur={(e) => toggleShopSetting({ maxUploadSizeMb: Number(e.target.value) })}
-                  className="w-full rounded-xl border px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs text-slate-500">Max Copies / Order</span>
-                <input
-                  type="number"
-                  defaultValue={data.shop.maxCopiesPerOrder}
-                  onBlur={(e) => toggleShopSetting({ maxCopiesPerOrder: Number(e.target.value) })}
-                  className="w-full rounded-xl border px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs text-slate-500">Failed/Pending Retention (min)</span>
-                <input
-                  type="number"
-                  defaultValue={data.shop.failedRetentionMinutes}
-                  onBlur={(e) => toggleShopSetting({ failedRetentionMinutes: Number(e.target.value) })}
-                  className="w-full rounded-xl border px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
+          <Card className="p-5 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">Shop Profile, Branding &amp; Pricing</h2>
+                <p className="text-xs text-slate-500">Customize your shop name, address, timings, limits, and per-page prices.</p>
+              </div>
+              {settingsSavedMsg && <Badge variant="success">{settingsSavedMsg}</Badge>}
             </div>
 
-            <div className="space-y-2 pt-2">
-              <h3 className="text-xs font-semibold uppercase text-slate-500">Active Pricing Rules</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {data.pricingRules.map((r) => (
-                  <div key={r.id} className="rounded-xl border p-3 text-xs dark:border-slate-800">
-                    <span className="font-semibold">{r.paperSize} · {r.colorMode.toUpperCase()} · {r.duplexMode}</span>
-                    <div className="text-base font-bold mt-1">{formatINR(r.pricePerPagePaise)} / page</div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingSettings(true);
+                setSettingsSavedMsg(null);
+                try {
+                  await fetch("/api/shop/settings", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      name: shopForm.name.trim(),
+                      address: shopForm.address.trim(),
+                      city: shopForm.city.trim(),
+                      phone: shopForm.phone.trim(),
+                      brandColor: shopForm.brandColor,
+                      logoUrl: shopForm.logoUrl.trim() || undefined,
+                      openingHours: {
+                        ...(data.shop.openingHours || {}),
+                        mon_sat: shopForm.monSatHours,
+                        sun: shopForm.sunHours,
+                      },
+                      maxUploadSizeMb: Number(shopForm.maxUploadSizeMb),
+                      maxCopiesPerOrder: Number(shopForm.maxCopiesPerOrder),
+                      failedRetentionMinutes: Number(shopForm.failedRetentionMinutes),
+                      pricingRules: pricingForm,
+                    }),
+                  });
+                  await fetchDashboard();
+                  setSettingsSavedMsg("Saved ✓");
+                  setTimeout(() => setSettingsSavedMsg(null), 3000);
+                } finally {
+                  setSavingSettings(false);
+                }
+              }}
+              className="space-y-6"
+            >
+              {/* Profile & Branding */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Shop Name</span>
+                  <input
+                    type="text"
+                    required
+                    value={shopForm.name}
+                    onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Phone Number</span>
+                  <input
+                    type="tel"
+                    value={shopForm.phone}
+                    onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })}
+                    placeholder="+91 98..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">City</span>
+                  <input
+                    type="text"
+                    value={shopForm.city}
+                    onChange={(e) => setShopForm({ ...shopForm, city: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-600">Shop Address</span>
+                  <input
+                    type="text"
+                    value={shopForm.address}
+                    onChange={(e) => setShopForm({ ...shopForm, address: e.target.value })}
+                    placeholder="Shop No, Market, Landmark..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Brand Color</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={shopForm.brandColor}
+                      onChange={(e) => setShopForm({ ...shopForm, brandColor: e.target.value })}
+                      className="h-10 w-14 cursor-pointer rounded-xl border border-slate-200 bg-white p-1"
+                    />
+                    <input
+                      type="text"
+                      value={shopForm.brandColor}
+                      onChange={(e) => setShopForm({ ...shopForm, brandColor: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs"
+                    />
                   </div>
-                ))}
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Mon–Sat Hours</span>
+                  <input
+                    type="text"
+                    value={shopForm.monSatHours}
+                    onChange={(e) => setShopForm({ ...shopForm, monSatHours: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Sunday Hours</span>
+                  <input
+                    type="text"
+                    value={shopForm.sunHours}
+                    onChange={(e) => setShopForm({ ...shopForm, sunHours: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Shop Logo URL (optional)</span>
+                  <input
+                    type="url"
+                    value={shopForm.logoUrl}
+                    onChange={(e) => setShopForm({ ...shopForm, logoUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
               </div>
-            </div>
+
+              {/* Limits */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm border-t border-slate-200 pt-4">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Max Upload (MB)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={shopForm.maxUploadSizeMb}
+                    onChange={(e) => setShopForm({ ...shopForm, maxUploadSizeMb: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Max Copies / Order</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={shopForm.maxCopiesPerOrder}
+                    onChange={(e) => setShopForm({ ...shopForm, maxCopiesPerOrder: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Failed/Pending Retention (min)</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={shopForm.failedRetentionMinutes}
+                    onChange={(e) => setShopForm({ ...shopForm, failedRetentionMinutes: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
+                  />
+                </label>
+              </div>
+
+              {/* Editable Pricing Rules */}
+              <div className="space-y-2 border-t border-slate-200 pt-4">
+                <h3 className="text-xs font-semibold uppercase text-slate-500">Per-Page Pricing (in ₹)</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {pricingForm.map((r, idx) => (
+                    <div key={r.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+                      <div className="font-semibold text-slate-800">
+                        {r.paperSize} · {r.colorMode.toUpperCase()} · {r.duplexMode === "single" ? "Single-Sided" : "Double-Sided"}
+                      </div>
+                      <label className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Price / page (₹):</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          value={(r.pricePerPagePaise / 100).toString()}
+                          onChange={(e) => {
+                            const paise = Math.max(0, Math.round(Number(e.target.value) * 100));
+                            setPricingForm((prev) => prev.map((item, i) => (i === idx ? { ...item, pricePerPagePaise: paise } : item)));
+                          }}
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-semibold"
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" size="lg" disabled={savingSettings}>
+                  {savingSettings ? "Saving..." : "Save Shop Settings & Prices"}
+                </Button>
+              </div>
+            </form>
           </Card>
         )}
       </main>
