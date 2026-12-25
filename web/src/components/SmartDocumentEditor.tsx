@@ -15,6 +15,9 @@ import {
   FileText,
   Trash2,
   Plus,
+  Move,
+  Maximize2,
+  X,
 } from "lucide-react";
 import { Button, Badge } from "./ui";
 
@@ -23,6 +26,23 @@ export type DocumentTemplate = "general" | "aadhaar" | "pan" | "dl" | "voter" | 
 interface Corner {
   x: number; // normalized 0..1
   y: number; // normalized 0..1
+}
+
+export interface SheetPhotoItem {
+  id: string;
+  label: string;
+  srcUrl: string;
+  corners: [Corner, Corner, Corner, Corner];
+  croppedDataUrl: string;
+  aspectRatio: number; // width / height after crop & rotation
+  xPct: number; // 0..100 on A4
+  yPct: number; // 0..100 on A4
+  wPct: number; // 10..96 on A4
+  rotation: number;
+  brightness: number;
+  contrast: number;
+  grayscale: boolean;
+  bgCleanup: boolean;
 }
 
 export interface EditorOutput {
@@ -42,7 +62,7 @@ interface SmartDocumentEditorProps {
 }
 
 const TEMPLATES: Array<{ id: DocumentTemplate; label: string; widthMm: number; heightMm: number; icon: "card" | "photo" | "doc" }> = [
-  { id: "general", label: "General Document", widthMm: 190, heightMm: 277, icon: "doc" },
+  { id: "general", label: "Custom A4 Sheet", widthMm: 190, heightMm: 277, icon: "doc" },
   { id: "aadhaar", label: "Aadhaar Card", widthMm: 85.6, heightMm: 53.98, icon: "card" },
   { id: "pan", label: "PAN Card", widthMm: 85.6, heightMm: 53.98, icon: "card" },
   { id: "dl", label: "Driving Licence", widthMm: 85.6, heightMm: 53.98, icon: "card" },
@@ -59,132 +79,217 @@ const DEFAULT_CORNERS: [Corner, Corner, Corner, Corner] = [
 
 const MM_TO_PT = 2.83465;
 
-export function SmartDocumentEditor({
-  frontImageUrl,
-  backImageUrl,
-  onBackImageUpload,
-  onRemoveBackImage,
-  onRemoveDocument,
-  onExportPdf,
-  onCancel,
-}: SmartDocumentEditorProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [activeSide, setActiveSide] = useState<"front" | "back">("front");
-  const [template, setTemplate] = useState<DocumentTemplate>("general");
-  const [rotation, setRotation] = useState(0);
-  const [brightness, setBrightness] = useState(0);
-  const [contrast, setContrast] = useState(10);
-  const [grayscale, setGrayscale] = useState(false);
-  const [bgCleanup, setBgCleanup] = useState(false);
-  const [fitMode, setFitMode] = useState<"fit" | "actual">("fit");
-  const [marginMm, setMarginMm] = useState(10);
-  const [passportCount, setPassportCount] = useState(8);
-  const [cardsPerA4, setCardsPerA4] = useState(1);
-  const [autoDetected, setAutoDetected] = useState(false);
-
-  const [frontCorners, setFrontCorners] = useState<[Corner, Corner, Corner, Corner]>(DEFAULT_CORNERS);
-  const [backCorners, setBackCorners] = useState<[Corner, Corner, Corner, Corner]>(DEFAULT_CORNERS);
-  const [activeCorner, setActiveCorner] = useState<number | null>(null);
-  const [exporting, setExporting] = useState(false);
-
-  const frontImgRef = useRef<HTMLImageElement | null>(null);
-  const backImgRef = useRef<HTMLImageElement | null>(null);
-
-  const corners = activeSide === "front" ? frontCorners : backCorners;
-  const setCorners = activeSide === "front" ? setFrontCorners : setBackCorners;
-
-  useEffect(() => {
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => {
-      frontImgRef.current = img;
-      detectDocumentEdges(img, "front");
-      if (activeSide === "front") renderPreview();
-    };
-    img.src = frontImageUrl;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontImageUrl]);
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
 
-  useEffect(() => {
-    if (!backImageUrl) {
-      backImgRef.current = null;
-      setActiveSide("front");
-      return;
-    }
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      backImgRef.current = img;
-      detectDocumentEdges(img, "back");
-      setActiveSide("back");
-      setTemplate((prev) => (prev === "general" ? "aadhaar" : prev));
-    };
-    img.src = backImageUrl;
-  }, [backImageUrl]);
+function detectEdgesForImage(img: HTMLImageElement): { corners: [Corner, Corner, Corner, Corner]; auto: boolean } {
+  const w = 160;
+  const h = Math.max(80, Math.round((img.height / img.width) * w));
+  const off = document.createElement("canvas");
+  off.width = w;
+  off.height = h;
+  const ctx = off.getContext("2d");
+  if (!ctx) return { corners: DEFAULT_CORNERS, auto: false };
+  ctx.drawImage(img, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
 
-  function detectDocumentEdges(img: HTMLImageElement, side: "front" | "back") {
-    const w = 160;
-    const h = Math.max(80, Math.round((img.height / img.width) * w));
-    const off = document.createElement("canvas");
-    off.width = w;
-    off.height = h;
-    const ctx = off.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(img, 0, 0, w, h);
-    const data = ctx.getImageData(0, 0, w, h).data;
+  let minX = w, minY = h, maxX = 0, maxY = 0;
+  let strongEdges = 0;
 
-    let minX = w, minY = h, maxX = 0, maxY = 0;
-    let strongEdges = 0;
+  const luma = (x: number, y: number) => {
+    const i = (y * w + x) * 4;
+    return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  };
 
-    const luma = (x: number, y: number) => {
-      const i = (y * w + x) * 4;
-      return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    };
-
-    for (let y = 2; y < h - 2; y++) {
-      for (let x = 2; x < w - 2; x++) {
-        const gx = Math.abs(luma(x + 1, y) - luma(x - 1, y));
-        const gy = Math.abs(luma(x, y + 1) - luma(x, y - 1));
-        if (gx + gy > 42) {
-          strongEdges++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+  for (let y = 2; y < h - 2; y++) {
+    for (let x = 2; x < w - 2; x++) {
+      const gx = Math.abs(luma(x + 1, y) - luma(x - 1, y));
+      const gy = Math.abs(luma(x, y + 1) - luma(x, y - 1));
+      if (gx + gy > 42) {
+        strongEdges++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
     }
+  }
 
-    const setter = side === "front" ? setFrontCorners : setBackCorners;
-    if (strongEdges > 40 && maxX - minX > w * 0.25 && maxY - minY > h * 0.25) {
-      const pad = 0.02;
-      const nx1 = Math.max(0.01, minX / w - pad);
-      const ny1 = Math.max(0.01, minY / h - pad);
-      const nx2 = Math.min(0.99, maxX / w + pad);
-      const ny2 = Math.min(0.99, maxY / h + pad);
-      setter([
+  if (strongEdges > 40 && maxX - minX > w * 0.25 && maxY - minY > h * 0.25) {
+    const pad = 0.02;
+    const nx1 = Math.max(0.01, minX / w - pad);
+    const ny1 = Math.max(0.01, minY / h - pad);
+    const nx2 = Math.min(0.99, maxX / w + pad);
+    const ny2 = Math.min(0.99, maxY / h + pad);
+    return {
+      corners: [
         { x: nx1, y: ny1 },
         { x: nx2, y: ny1 },
         { x: nx2, y: ny2 },
         { x: nx1, y: ny2 },
-      ]);
-      setAutoDetected(true);
-    } else {
-      setter(DEFAULT_CORNERS);
-      setAutoDetected(false);
-    }
+      ],
+      auto: true,
+    };
   }
+  return { corners: DEFAULT_CORNERS, auto: false };
+}
 
+function renderCroppedCanvas(
+  img: HTMLImageElement,
+  item: Pick<SheetPhotoItem, "corners" | "rotation" | "brightness" | "contrast" | "grayscale" | "bgCleanup">
+): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  const minX = Math.min(item.corners[0].x, item.corners[3].x);
+  const maxX = Math.max(item.corners[1].x, item.corners[2].x);
+  const minY = Math.min(item.corners[0].y, item.corners[1].y);
+  const maxY = Math.max(item.corners[2].y, item.corners[3].y);
+
+  const sx = Math.max(0, Math.round(minX * img.width));
+  const sy = Math.max(0, Math.round(minY * img.height));
+  const sw = Math.max(20, Math.round((maxX - minX) * img.width));
+  const sh = Math.max(20, Math.round((maxY - minY) * img.height));
+
+  const rad = (item.rotation * Math.PI) / 180;
+  const swap = item.rotation % 180 !== 0;
+  c.width = swap ? sh : sw;
+  c.height = swap ? sw : sh;
+
+  const ctx = c.getContext("2d")!;
+  ctx.save();
+  ctx.filter = `brightness(${100 + item.brightness}%) contrast(${100 + item.contrast}%) ${item.grayscale ? "grayscale(100%)" : ""}`;
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(rad);
+  ctx.drawImage(img, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+  ctx.restore();
+
+  if (item.bgCleanup) {
+    const imgData = ctx.getImageData(0, 0, c.width, c.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      if (avg > 195) {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+  return c;
+}
+
+export function SmartDocumentEditor({
+  frontImageUrl,
+  backImageUrl,
+  onRemoveDocument,
+  onExportPdf,
+  onCancel,
+}: SmartDocumentEditorProps) {
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const a4Ref = useRef<HTMLDivElement | null>(null);
+  const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
+  const [items, setItems] = useState<SheetPhotoItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [template, setTemplate] = useState<DocumentTemplate>("general");
+  const [passportCount, setPassportCount] = useState(8);
+  const [autoDetected, setAutoDetected] = useState(false);
+  const [activeCorner, setActiveCorner] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<
+    | { type: "move"; itemId: string; startX: number; startY: number; origX: number; origY: number }
+    | { type: "resize"; itemId: string; startX: number; origW: number }
+    | null
+  >(null);
+  const [exporting, setExporting] = useState(false);
+
+  const selectedItem = items.find((it) => it.id === selectedId) || items[0] || null;
+
+  // Initialize first photo from frontImageUrl
   useEffect(() => {
-    renderPreview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSide, rotation, brightness, contrast, grayscale, bgCleanup, frontCorners, backCorners, frontImageUrl, backImageUrl]);
+    let cancelled = false;
+    (async () => {
+      const img = await loadImage(frontImageUrl);
+      if (cancelled) return;
+      imgCacheRef.current.set(frontImageUrl, img);
+      const { corners, auto } = detectEdgesForImage(img);
+      const base: SheetPhotoItem = {
+        id: "photo-1",
+        label: "Photo 1",
+        srcUrl: frontImageUrl,
+        corners,
+        croppedDataUrl: "",
+        aspectRatio: img.width / img.height,
+        xPct: 6,
+        yPct: 4,
+        wPct: 42,
+        rotation: 0,
+        brightness: 0,
+        contrast: 10,
+        grayscale: false,
+        bgCleanup: false,
+      };
+      const cropped = renderCroppedCanvas(img, base);
+      base.croppedDataUrl = cropped.toDataURL("image/jpeg", 0.85);
+      base.aspectRatio = cropped.width / cropped.height;
+      setAutoDetected(auto);
+      setItems([base]);
+      setSelectedId(base.id);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [frontImageUrl]);
 
-  function renderPreview() {
-    const canvas = canvasRef.current;
-    const img = activeSide === "back" && backImgRef.current ? backImgRef.current : frontImgRef.current;
+  // If external backImageUrl is provided, append as Photo 2 side-by-side
+  useEffect(() => {
+    if (!backImageUrl) return;
+    let cancelled = false;
+    (async () => {
+      const img = await loadImage(backImageUrl);
+      if (cancelled) return;
+      imgCacheRef.current.set(backImageUrl, img);
+      const { corners } = detectEdgesForImage(img);
+      const second: SheetPhotoItem = {
+        id: "photo-back",
+        label: "Back Side",
+        srcUrl: backImageUrl,
+        corners,
+        croppedDataUrl: "",
+        aspectRatio: img.width / img.height,
+        xPct: 52,
+        yPct: 4,
+        wPct: 42,
+        rotation: 0,
+        brightness: 0,
+        contrast: 10,
+        grayscale: false,
+        bgCleanup: false,
+      };
+      const cropped = renderCroppedCanvas(img, second);
+      second.croppedDataUrl = cropped.toDataURL("image/jpeg", 0.85);
+      second.aspectRatio = cropped.width / cropped.height;
+      setItems((prev) => [...prev.filter((p) => p.id !== "photo-back"), second]);
+      setSelectedId(second.id);
+      setTemplate((prev) => (prev === "general" ? "aadhaar" : prev));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [backImageUrl]);
+
+  // Re-render crop canvas whenever selected item changes
+  useEffect(() => {
+    if (!selectedItem) return;
+    const canvas = cropCanvasRef.current;
+    const img = imgCacheRef.current.get(selectedItem.srcUrl);
     if (!canvas || !img) return;
-
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -195,90 +300,216 @@ export function SmartDocumentEditor({
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
-    ctx.filter = `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}`;
+    ctx.filter = `brightness(${100 + selectedItem.brightness}%) contrast(${100 + selectedItem.contrast}%) ${selectedItem.grayscale ? "grayscale(100%)" : ""}`;
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     ctx.restore();
 
-    if (bgCleanup) {
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
-        if (avg > 195) {
-          d[i] = 255;
-          d[i + 1] = 255;
-          d[i + 2] = 255;
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-    }
+    const pts = selectedItem.corners.map((c) => ({ x: c.x * canvas.width, y: c.y * canvas.height }));
 
-    const activePts = (activeSide === "back" && backImgRef.current ? backCorners : frontCorners).map((c) => ({
-      x: c.x * canvas.width,
-      y: c.y * canvas.height,
-    }));
-    ctx.strokeStyle = "#2563eb";
-    ctx.lineWidth = 2;
+    // Darken outside crop area for clear visual crop feedback
+    ctx.save();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
     ctx.beginPath();
-    ctx.moveTo(activePts[0].x, activePts[0].y);
-    activePts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
+    ctx.rect(0, 0, canvas.width, canvas.height);
+    ctx.moveTo(pts[0].x, pts[0].y);
+    ctx.lineTo(pts[3].x, pts[3].y);
+    ctx.lineTo(pts[2].x, pts[2].y);
+    ctx.lineTo(pts[1].x, pts[1].y);
+    ctx.closePath();
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    ctx.strokeStyle = "#2563eb";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    pts.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
     ctx.closePath();
     ctx.stroke();
 
-    activePts.forEach((p) => {
+    pts.forEach((p) => {
       ctx.fillStyle = "#2563eb";
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.5;
       ctx.stroke();
+    });
+  }, [selectedItem]);
+
+  function updateItem(id: string, updater: (prev: SheetPhotoItem) => SheetPhotoItem, refreshCrop = true) {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const next = updater(it);
+        if (refreshCrop) {
+          const img = imgCacheRef.current.get(next.srcUrl);
+          if (img) {
+            const cropped = renderCroppedCanvas(img, next);
+            next.croppedDataUrl = cropped.toDataURL("image/jpeg", 0.85);
+            next.aspectRatio = cropped.width / cropped.height;
+          }
+        }
+        return next;
+      })
+    );
+  }
+
+  async function handleAddPhotoToSameSheet(file: File) {
+    const srcUrl = URL.createObjectURL(file);
+    const img = await loadImage(srcUrl);
+    imgCacheRef.current.set(srcUrl, img);
+    const { corners } = detectEdgesForImage(img);
+
+    const idx = items.length;
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const xPct = col === 0 ? 5 : 52;
+    const yPct = Math.min(70, 4 + row * 28);
+
+    const newItem: SheetPhotoItem = {
+      id: `photo-${Date.now()}`,
+      label: `Photo ${idx + 1}`,
+      srcUrl,
+      corners,
+      croppedDataUrl: "",
+      aspectRatio: img.width / img.height,
+      xPct,
+      yPct,
+      wPct: 42,
+      rotation: 0,
+      brightness: 0,
+      contrast: 10,
+      grayscale: false,
+      bgCleanup: false,
+    };
+    const cropped = renderCroppedCanvas(img, newItem);
+    newItem.croppedDataUrl = cropped.toDataURL("image/jpeg", 0.85);
+    newItem.aspectRatio = cropped.width / cropped.height;
+
+    setItems((prev) => [...prev, newItem]);
+    setSelectedId(newItem.id);
+    if (template === "passport") setTemplate("general");
+  }
+
+  function handleRemoveItem(id: string) {
+    const remaining = items.filter((it) => it.id !== id);
+    if (remaining.length === 0) {
+      if (onRemoveDocument) onRemoveDocument();
+      return;
+    }
+    setItems(remaining);
+    if (selectedId === id) {
+      setSelectedId(remaining[0].id);
+    }
+  }
+
+  function applyTemplatePreset(tplId: DocumentTemplate) {
+    setTemplate(tplId);
+    if (tplId === "aadhaar" || tplId === "pan" || tplId === "dl" || tplId === "voter") {
+      // Real ID card width on A4 (85.6mm / 210mm ≈ 40.8%)
+      setItems((prev) =>
+        prev.map((it, idx) => ({
+          ...it,
+          xPct: idx % 2 === 0 ? 7 : 52,
+          yPct: 5 + Math.floor(idx / 2) * 26,
+          wPct: 41,
+        }))
+      );
+    } else if (tplId === "general") {
+      setItems((prev) =>
+        prev.map((it, idx) => ({
+          ...it,
+          xPct: idx % 2 === 0 ? 5 : 52,
+          yPct: 4 + Math.floor(idx / 2) * 30,
+          wPct: prev.length === 1 ? 84 : 42,
+        }))
+      );
+    }
+  }
+
+  // Crop canvas pointer events (supports mouse & mobile touch cleanly)
+  function handleCropPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!selectedItem || !cropCanvasRef.current) return;
+    const rect = cropCanvasRef.current.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    let best = -1;
+    let minD = 0.14;
+    selectedItem.corners.forEach((c, idx) => {
+      const d = Math.hypot(c.x - nx, c.y - ny);
+      if (d < minD) {
+        minD = d;
+        best = idx;
+      }
+    });
+    if (best !== -1) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setActiveCorner(best);
+    }
+  }
+
+  function handleCropPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (activeCorner === null || !selectedItem || !cropCanvasRef.current) return;
+    const rect = cropCanvasRef.current.getBoundingClientRect();
+    const nx = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
+    const ny = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
+    updateItem(selectedItem.id, (prev) => {
+      const next = [...prev.corners] as [Corner, Corner, Corner, Corner];
+      // Keep rectangle aligned when dragging a corner so crop is intuitive
+      if (activeCorner === 0) {
+        next[0] = { x: Math.min(nx, next[1].x - 0.08), y: Math.min(ny, next[3].y - 0.08) };
+        next[3] = { ...next[3], x: next[0].x };
+        next[1] = { ...next[1], y: next[0].y };
+      } else if (activeCorner === 1) {
+        next[1] = { x: Math.max(nx, next[0].x + 0.08), y: Math.min(ny, next[2].y - 0.08) };
+        next[2] = { ...next[2], x: next[1].x };
+        next[0] = { ...next[0], y: next[1].y };
+      } else if (activeCorner === 2) {
+        next[2] = { x: Math.max(nx, next[3].x + 0.08), y: Math.max(ny, next[1].y + 0.08) };
+        next[1] = { ...next[1], x: next[2].x };
+        next[3] = { ...next[3], y: next[2].y };
+      } else if (activeCorner === 3) {
+        next[3] = { x: Math.min(nx, next[2].x - 0.08), y: Math.max(ny, next[0].y + 0.08) };
+        next[0] = { ...next[0], x: next[3].x };
+        next[2] = { ...next[2], y: next[3].y };
+      }
+      return { ...prev, corners: next };
     });
   }
 
-  function processCroppedCanvas(img: HTMLImageElement, cropCorners: [Corner, Corner, Corner, Corner]): HTMLCanvasElement {
-    const c = document.createElement("canvas");
-    const minX = Math.min(cropCorners[0].x, cropCorners[3].x);
-    const maxX = Math.max(cropCorners[1].x, cropCorners[2].x);
-    const minY = Math.min(cropCorners[0].y, cropCorners[1].y);
-    const maxY = Math.max(cropCorners[2].y, cropCorners[3].y);
+  // A4 Sheet Move & Resize pointer handlers
+  function handleA4PointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!dragState || !a4Ref.current) return;
+    const rect = a4Ref.current.getBoundingClientRect();
+    const dxPct = ((e.clientX - dragState.startX) / rect.width) * 100;
+    const dyPct = ((e.clientY - (dragState.type === "move" ? dragState.startY : 0)) / rect.height) * 100;
 
-    const sx = Math.max(0, Math.round(minX * img.width));
-    const sy = Math.max(0, Math.round(minY * img.height));
-    const sw = Math.max(20, Math.round((maxX - minX) * img.width));
-    const sh = Math.max(20, Math.round((maxY - minY) * img.height));
-
-    const rad = (rotation * Math.PI) / 180;
-    const swap = rotation % 180 !== 0;
-    c.width = swap ? sh : sw;
-    c.height = swap ? sw : sh;
-
-    const ctx = c.getContext("2d")!;
-    ctx.save();
-    ctx.filter = `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}`;
-    ctx.translate(c.width / 2, c.height / 2);
-    ctx.rotate(rad);
-    ctx.drawImage(img, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
-    ctx.restore();
-
-    if (bgCleanup) {
-      const imgData = ctx.getImageData(0, 0, c.width, c.height);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
-        if (avg > 195) {
-          d[i] = 255;
-          d[i + 1] = 255;
-          d[i + 2] = 255;
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
+    if (dragState.type === "move") {
+      updateItem(
+        dragState.itemId,
+        (prev) => ({
+          ...prev,
+          xPct: Math.max(0, Math.min(100 - prev.wPct, dragState.origX + dxPct)),
+          yPct: Math.max(0, Math.min(88, dragState.origY + dyPct)),
+        }),
+        false
+      );
+    } else if (dragState.type === "resize") {
+      updateItem(
+        dragState.itemId,
+        (prev) => ({
+          ...prev,
+          wPct: Math.max(15, Math.min(96 - prev.xPct, dragState.origW + dxPct)),
+        }),
+        false
+      );
     }
-    return c;
   }
 
   async function handleGeneratePrintPdf() {
-    if (!frontImgRef.current) return;
+    if (items.length === 0) return;
     setExporting(true);
     try {
       const pdf = await PDFDocument.create();
@@ -286,18 +517,14 @@ export function SmartDocumentEditor({
       const a4H = 841.89;
       const page = pdf.addPage([a4W, a4H]);
 
-      const frontCanvas = processCroppedCanvas(frontImgRef.current, frontCorners);
-      const frontBytes = await new Promise<ArrayBuffer>((res) =>
-        frontCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
-      );
-      const frontEmbedded = await pdf.embedJpg(frontBytes);
-
-      const tpl = TEMPLATES.find((t) => t.id === template)!;
-      const marginPt = marginMm * MM_TO_PT;
-
-      if (template === "passport") {
-        const pw = tpl.widthMm * MM_TO_PT;
-        const ph = tpl.heightMm * MM_TO_PT;
+      if (template === "passport" && selectedItem) {
+        const img = imgCacheRef.current.get(selectedItem.srcUrl) || (await loadImage(selectedItem.srcUrl));
+        const canvas = renderCroppedCanvas(img, selectedItem);
+        const bytes = await new Promise<ArrayBuffer>((res) => canvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92));
+        const embedded = await pdf.embedJpg(bytes);
+        const pw = 35 * MM_TO_PT;
+        const ph = 45 * MM_TO_PT;
+        const marginPt = 10 * MM_TO_PT;
         const gap = 8 * MM_TO_PT;
         const cols = 4;
         for (let i = 0; i < passportCount; i++) {
@@ -305,65 +532,21 @@ export function SmartDocumentEditor({
           const row = Math.floor(i / cols);
           const x = marginPt + col * (pw + gap);
           const y = a4H - marginPt - (row + 1) * ph - row * gap;
-          if (y > marginPt) {
-            page.drawImage(frontEmbedded, { x, y, width: pw, height: ph });
-          }
-        }
-      } else if (template === "aadhaar" || template === "pan" || template === "dl" || template === "voter") {
-        const cw = tpl.widthMm * MM_TO_PT;
-        const ch = tpl.heightMm * MM_TO_PT;
-        const gapPt = 18;
-        const totalPairW = backImgRef.current ? cw * 2 + gapPt : cw;
-        const xStart = (a4W - totalPairW) / 2;
-        for (let i = 0; i < cardsPerA4; i++) {
-          const yTop = a4H - marginPt - ch - i * (ch + 20);
-          if (yTop < marginPt) break;
-          page.drawImage(frontEmbedded, { x: xStart, y: yTop, width: cw, height: ch });
-
-          if (backImgRef.current) {
-            const backCanvas = processCroppedCanvas(backImgRef.current, backCorners);
-            const backBytes = await new Promise<ArrayBuffer>((res) =>
-              backCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
-            );
-            const backEmbedded = await pdf.embedJpg(backBytes);
-            page.drawImage(backEmbedded, { x: xStart + cw + gapPt, y: yTop, width: cw, height: ch });
-          }
+          if (y > marginPt) page.drawImage(embedded, { x, y, width: pw, height: ph });
         }
       } else {
-        // General document: if Back Side is uploaded, place Front & Back cleanly on A4!
-        const availW = a4W - marginPt * 2;
-        const availH = backImgRef.current ? (a4H - marginPt * 3) / 2 : a4H - marginPt * 2;
-        const ratio =
-          fitMode === "fit"
-            ? Math.min(availW / frontCanvas.width, availH / frontCanvas.height)
-            : 0.72;
-        const drawW = Math.min(availW, frontCanvas.width * ratio);
-        const drawH = Math.min(availH, frontCanvas.height * ratio);
-        page.drawImage(frontEmbedded, {
-          x: (a4W - drawW) / 2,
-          y: a4H - marginPt - drawH,
-          width: drawW,
-          height: drawH,
-        });
+        // Render every photo item on the A4 sheet at its exact (xPct, yPct, wPct) position & size!
+        for (const item of items) {
+          const img = imgCacheRef.current.get(item.srcUrl) || (await loadImage(item.srcUrl));
+          const canvas = renderCroppedCanvas(img, item);
+          const bytes = await new Promise<ArrayBuffer>((res) => canvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92));
+          const embedded = await pdf.embedJpg(bytes);
 
-        if (backImgRef.current) {
-          const backCanvas = processCroppedCanvas(backImgRef.current, backCorners);
-          const backBytes = await new Promise<ArrayBuffer>((res) =>
-            backCanvas.toBlob((b) => b!.arrayBuffer().then(res), "image/jpeg", 0.92)
-          );
-          const backEmbedded = await pdf.embedJpg(backBytes);
-          const bRatio =
-            fitMode === "fit"
-              ? Math.min(availW / backCanvas.width, availH / backCanvas.height)
-              : 0.72;
-          const bW = Math.min(availW, backCanvas.width * bRatio);
-          const bH = Math.min(availH, backCanvas.height * bRatio);
-          page.drawImage(backEmbedded, {
-            x: (a4W - bW) / 2,
-            y: a4H - marginPt * 2 - drawH - bH,
-            width: bW,
-            height: bH,
-          });
+          const drawW = (item.wPct / 100) * a4W;
+          const drawH = drawW / (canvas.width / canvas.height);
+          const x = (item.xPct / 100) * a4W;
+          const y = a4H - (item.yPct / 100) * a4H - drawH;
+          page.drawImage(embedded, { x, y: Math.max(8, y), width: drawW, height: drawH });
         }
       }
 
@@ -372,144 +555,69 @@ export function SmartDocumentEditor({
       onExportPdf({
         pdfFile,
         pageCount: pdf.getPageCount(),
-        previewDataUrl: frontCanvas.toDataURL("image/jpeg", 0.85),
+        previewDataUrl: items[0]?.croppedDataUrl || frontImageUrl,
       });
     } finally {
       setExporting(false);
     }
   }
 
-  function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width;
-    const ny = (e.clientY - rect.top) / rect.height;
-    let best = -1;
-    let minD = 0.08;
-    corners.forEach((c, idx) => {
-      const d = Math.hypot(c.x - nx, c.y - ny);
-      if (d < minD) {
-        minD = d;
-        best = idx;
-      }
-    });
-    if (best !== -1) setActiveCorner(best);
-  }
-
-  function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (activeCorner === null || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const nx = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
-    const ny = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
-    setCorners((prev) => {
-      const next = [...prev] as [Corner, Corner, Corner, Corner];
-      next[activeCorner] = { x: nx, y: ny };
-      return next;
-    });
-  }
-
   return (
     <div className="space-y-4">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Wand2 className="h-4 w-4 text-blue-600 shrink-0" />
-          <span className="font-semibold text-sm">Smart Document Editor</span>
-          {autoDetected && <Badge variant="info">Auto-detected</Badge>}
+          <span className="font-semibold text-sm">Smart Document &amp; A4 Sheet Editor</span>
+          {autoDetected && <Badge variant="info">Auto-cropped</Badge>}
         </div>
         <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              const img = activeSide === "back" && backImgRef.current ? backImgRef.current : frontImgRef.current;
-              if (img) detectDocumentEdges(img, activeSide);
-            }}
-          >
-            <Crop className="h-3.5 w-3.5" /> Re-detect
-          </Button>
-          {onRemoveDocument && (
-            <Button size="sm" variant="danger" onClick={onRemoveDocument}>
-              <Trash2 className="h-3.5 w-3.5" /> Delete
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Front + Back Side-by-Side Slots */}
-      <div className="grid grid-cols-2 gap-2">
-        <div
-          onClick={() => setActiveSide("front")}
-          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2 text-xs transition ${
-            activeSide === "front" ? "border-blue-600 bg-blue-50/70" : "border-slate-200 bg-white"
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <img src={frontImageUrl} alt="Front side" className="h-10 w-12 rounded-md border object-cover bg-white shrink-0" />
-            <div className="min-w-0">
-              <p className="font-semibold truncate">Front Side</p>
-              <p className="text-[11px] text-emerald-700">Added ✓</p>
-            </div>
-          </div>
-          {onRemoveDocument && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemoveDocument();
-              }}
-              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
-              title="Delete Document"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {backImageUrl ? (
-          <div
-            onClick={() => setActiveSide("back")}
-            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2 text-xs transition ${
-              activeSide === "back" ? "border-blue-600 bg-blue-50/70" : "border-slate-200 bg-white"
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <img src={backImageUrl} alt="Back side" className="h-10 w-12 rounded-md border object-cover bg-white shrink-0" />
-              <div className="min-w-0">
-                <p className="font-semibold truncate">Back Side</p>
-                <p className="text-[11px] text-emerald-700">Added ✓</p>
-              </div>
-            </div>
-            {onRemoveBackImage && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemoveBackImage();
-                }}
-                className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
-                title="Remove Back Side"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        ) : (
-          <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-2 text-xs font-semibold text-blue-600 hover:border-blue-500">
-            <Plus className="h-4 w-4 shrink-0" />
-            <span>Add Back Side</span>
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">
+            <Plus className="h-3.5 w-3.5" /> Add Photo to Sheet
             <input
               type="file"
               accept="image/*"
               className="hidden"
               onChange={(e) => {
-                const bf = e.target.files?.[0];
-                if (bf && onBackImageUpload) onBackImageUpload(bf);
+                const f = e.target.files?.[0];
+                if (f) handleAddPhotoToSameSheet(f);
                 e.target.value = "";
               }}
             />
           </label>
-        )}
+          {onRemoveDocument && (
+            <Button size="sm" variant="danger" onClick={onRemoveDocument}>
+              <Trash2 className="h-3.5 w-3.5" /> Clear
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Photos on Current A4 Sheet */}
+      <div className="flex flex-wrap gap-2">
+        {items.map((it) => (
+          <div
+            key={it.id}
+            onClick={() => setSelectedId(it.id)}
+            className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs transition ${
+              selectedId === it.id ? "border-blue-600 bg-blue-50 text-blue-900" : "border-slate-200 bg-white"
+            }`}
+          >
+            <img src={it.croppedDataUrl || it.srcUrl} alt={it.label} className="h-7 w-9 rounded border object-cover bg-white" />
+            <span className="font-medium">{it.label}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRemoveItem(it.id);
+              }}
+              className="rounded p-0.5 text-rose-600 hover:bg-rose-100"
+              aria-label={`Remove ${it.label}`}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
       </div>
 
       {/* Template selector */}
@@ -518,11 +626,9 @@ export function SmartDocumentEditor({
           <button
             key={t.id}
             type="button"
-            onClick={() => setTemplate(t.id)}
-            className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-medium transition ${
-              template === t.id
-                ? "border-blue-600 bg-blue-50 text-blue-800"
-                : "border-slate-200 hover:bg-slate-50"
+            onClick={() => applyTemplatePreset(t.id)}
+            className={`flex items-center gap-2 rounded-xl border p-2 text-left text-xs font-medium transition ${
+              template === t.id ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-200 hover:bg-slate-50"
             }`}
           >
             {t.icon === "card" ? <CreditCard className="h-4 w-4 shrink-0" /> : t.icon === "photo" ? <UserSquare2 className="h-4 w-4 shrink-0" /> : <FileText className="h-4 w-4 shrink-0" />}
@@ -531,150 +637,218 @@ export function SmartDocumentEditor({
         ))}
       </div>
 
-      {/* Interactive Crop Canvas */}
-      <div className="space-y-1">
-        <p className="text-center text-[11px] text-slate-500">
-          Tap Front or Back above to crop, rotate, or adjust ({activeSide === "front" ? "Editing Front" : "Editing Back"})
-        </p>
-        <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={() => setActiveCorner(null)}
-            onPointerLeave={() => setActiveCorner(null)}
-            className="block max-h-[280px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
-          />
+      {/* Step 1: Crop Selected Photo */}
+      {selectedItem && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-slate-600">
+            <span className="font-medium">1. Drag corners to crop: <strong>{selectedItem.label}</strong></span>
+            <button
+              type="button"
+              onClick={() => {
+                const img = imgCacheRef.current.get(selectedItem.srcUrl);
+                if (!img) return;
+                const { corners } = detectEdgesForImage(img);
+                updateItem(selectedItem.id, (prev) => ({ ...prev, corners }));
+              }}
+              className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
+            >
+              <Crop className="h-3.5 w-3.5" /> Auto-Crop
+            </button>
+          </div>
+          <div className="relative flex w-full min-w-0 justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
+            <canvas
+              ref={cropCanvasRef}
+              onPointerDown={handleCropPointerDown}
+              onPointerMove={handleCropPointerMove}
+              onPointerUp={() => setActiveCorner(null)}
+              onPointerCancel={() => setActiveCorner(null)}
+              className="block max-h-[250px] w-full max-w-full object-contain touch-none rounded-lg cursor-crosshair"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Live A4 Print Sheet Preview (Side-by-Side ID Cards / Passport Grid) */}
-      <div className="flex flex-col items-center gap-1.5 rounded-xl bg-slate-100/80 p-3">
-        <div className="w-40 sm:w-44 aspect-[210/297] rounded-md border border-slate-300 bg-white p-2.5 shadow-sm flex flex-col gap-2">
-          {template === "passport" ? (
-            <div className="grid grid-cols-4 gap-1">
-              {Array.from({ length: passportCount }).map((_, idx) => (
-                <img
-                  key={idx}
-                  src={frontImageUrl}
-                  alt="Passport"
-                  className="aspect-[35/45] w-full rounded-[2px] border border-slate-200 object-cover"
-                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
-                />
-              ))}
-            </div>
-          ) : template === "aadhaar" || template === "pan" || template === "dl" || template === "voter" ? (
-            Array.from({ length: cardsPerA4 }).map((_, rowIdx) => (
-              <div key={rowIdx} className="grid grid-cols-2 gap-1.5">
-                <img
-                  src={frontImageUrl}
-                  alt="Front"
-                  className="aspect-[85.6/54] w-full rounded-[2px] border border-slate-200 object-cover"
-                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
-                />
-                {backImageUrl ? (
-                  <img
-                    src={backImageUrl}
-                    alt="Back"
-                    className="aspect-[85.6/54] w-full rounded-[2px] border border-slate-200 object-cover"
-                    style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
-                  />
-                ) : (
-                  <div className="aspect-[85.6/54] w-full rounded-[2px] border border-dashed border-slate-200 bg-slate-50" />
-                )}
-              </div>
-            ))
-          ) : (
-            <div className="flex flex-col gap-2">
-              <img
-                src={frontImageUrl}
-                alt="Document Front"
-                className="max-h-24 w-full rounded-[2px] object-contain"
-                style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
+      {/* Step 2: Interactive A4 Sheet (Drag to Move & Resize Any Photo!) */}
+      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-100/80 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+            <Move className="h-3.5 w-3.5 text-blue-600" /> 2. Drag to Move &amp; Resize on A4 Sheet
+          </span>
+          {selectedItem && template !== "passport" && (
+            <label className="flex items-center gap-2">
+              <Maximize2 className="h-3.5 w-3.5 text-slate-500" />
+              <span>Size ({Math.round(selectedItem.wPct)}%):</span>
+              <input
+                type="range"
+                min={15}
+                max={95}
+                value={Math.round(selectedItem.wPct)}
+                onChange={(e) => {
+                  const nextW = Number(e.target.value);
+                  updateItem(
+                    selectedItem.id,
+                    (prev) => ({ ...prev, wPct: Math.min(nextW, 98 - prev.xPct) }),
+                    false
+                  );
+                }}
+                className="w-24"
               />
-              {backImageUrl && (
-                <img
-                  src={backImageUrl}
-                  alt="Document Back"
-                  className="max-h-24 w-full rounded-[2px] object-contain"
-                  style={{ filter: `brightness(${100 + brightness}%) contrast(${100 + contrast}%) ${grayscale ? "grayscale(100%)" : ""}` }}
-                />
-              )}
-            </div>
+            </label>
           )}
         </div>
-        <span className="text-[11px] font-medium text-slate-600">
-          {template === "passport"
-            ? `A4 sheet · ${passportCount} Passport Photos`
-            : template === "general"
-            ? "A4 sheet · Fit to page preview"
-            : "A4 page · Real ID card size (Front & Back side-by-side)"}
-        </span>
-      </div>
 
-      {/* Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs">
-        <label className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1"><SunMedium className="h-3.5 w-3.5" /> Brightness ({brightness})</span>
-          <input type="range" min={-40} max={40} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} className="w-28" />
-        </label>
-        <label className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1"><Contrast className="h-3.5 w-3.5" /> Contrast ({contrast})</span>
-          <input type="range" min={-40} max={50} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} className="w-28" />
-        </label>
-
-        <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => setRotation((r) => (r + 90) % 360)}>
-            <RotateCw className="h-3.5 w-3.5" /> Rotate 90°
-          </Button>
-          <Button type="button" size="sm" variant={grayscale ? "primary" : "outline"} onClick={() => setGrayscale(!grayscale)}>
-            Grayscale
-          </Button>
-          <Button type="button" size="sm" variant={bgCleanup ? "primary" : "outline"} onClick={() => setBgCleanup(!bgCleanup)}>
-            <Sparkles className="h-3.5 w-3.5" /> Cleanup Background
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setFitMode(fitMode === "fit" ? "actual" : "fit")}>
-            Mode: {fitMode === "fit" ? "Fit to Page" : "Actual Size"}
-          </Button>
+        <div className="flex justify-center">
+          <div
+            ref={a4Ref}
+            onPointerMove={handleA4PointerMove}
+            onPointerUp={() => setDragState(null)}
+            onPointerCancel={() => setDragState(null)}
+            className="relative w-64 sm:w-72 aspect-[210/297] overflow-hidden rounded-md border border-slate-300 bg-white shadow-md touch-none select-none"
+          >
+            {template === "passport" && selectedItem ? (
+              <div className="grid grid-cols-4 gap-1 p-2.5">
+                {Array.from({ length: passportCount }).map((_, idx) => (
+                  <img
+                    key={idx}
+                    src={selectedItem.croppedDataUrl || selectedItem.srcUrl}
+                    alt="Passport"
+                    className="aspect-[35/45] w-full rounded-[2px] border border-slate-200 object-cover"
+                  />
+                ))}
+              </div>
+            ) : (
+              items.map((it) => {
+                const isSelected = it.id === selectedId;
+                return (
+                  <div
+                    key={it.id}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setSelectedId(it.id);
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setDragState({
+                        type: "move",
+                        itemId: it.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: it.xPct,
+                        origY: it.yPct,
+                      });
+                    }}
+                    style={{
+                      left: `${it.xPct}%`,
+                      top: `${it.yPct}%`,
+                      width: `${it.wPct}%`,
+                    }}
+                    className={`absolute cursor-move rounded-[2px] ${
+                      isSelected ? "ring-2 ring-blue-600 z-10" : "ring-1 ring-slate-300"
+                    }`}
+                  >
+                    <img
+                      src={it.croppedDataUrl || it.srcUrl}
+                      alt={it.label}
+                      draggable={false}
+                      className="block w-full h-auto pointer-events-none"
+                    />
+                    {isSelected && (
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          setDragState({
+                            type: "resize",
+                            itemId: it.id,
+                            startX: e.clientX,
+                            origW: it.wPct,
+                          });
+                        }}
+                        title="Drag to resize"
+                        className="absolute -bottom-2 -right-2 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-blue-600 shadow"
+                      />
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
-
-        {template === "passport" && (
-          <label className="flex items-center justify-between gap-2">
-            <span>Photos on A4 Sheet:</span>
-            <select value={passportCount} onChange={(e) => setPassportCount(Number(e.target.value))} className="rounded-lg border px-2 py-1 bg-white">
-              <option value={4}>4 Photos</option>
-              <option value={8}>8 Photos</option>
-              <option value={12}>12 Photos</option>
-            </select>
-          </label>
-        )}
-
-        {(template === "aadhaar" || template === "pan" || template === "dl" || template === "voter") && (
-          <label className="flex items-center justify-between gap-2">
-            <span>Cards per A4 Sheet:</span>
-            <select value={cardsPerA4} onChange={(e) => setCardsPerA4(Number(e.target.value))} className="rounded-lg border px-2 py-1 bg-white">
-              <option value={1}>1 Card (Front + Back)</option>
-              <option value={2}>2 Cards on A4</option>
-              <option value={3}>3 Cards on A4</option>
-            </select>
-          </label>
-        )}
-
-        <label className="flex items-center justify-between gap-2">
-          <span>Page Margin ({marginMm} mm):</span>
-          <input type="range" min={5} max={25} value={marginMm} onChange={(e) => setMarginMm(Number(e.target.value))} className="w-28" />
-        </label>
       </div>
+
+      {/* Filters for selected photo */}
+      {selectedItem && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs">
+          <label className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1"><SunMedium className="h-3.5 w-3.5" /> Brightness ({selectedItem.brightness})</span>
+            <input
+              type="range"
+              min={-40}
+              max={40}
+              value={selectedItem.brightness}
+              onChange={(e) => updateItem(selectedItem.id, (p) => ({ ...p, brightness: Number(e.target.value) }))}
+              className="w-28"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1"><Contrast className="h-3.5 w-3.5" /> Contrast ({selectedItem.contrast})</span>
+            <input
+              type="range"
+              min={-40}
+              max={50}
+              value={selectedItem.contrast}
+              onChange={(e) => updateItem(selectedItem.id, (p) => ({ ...p, contrast: Number(e.target.value) }))}
+              className="w-28"
+            />
+          </label>
+
+          <div className="flex flex-wrap gap-2 sm:col-span-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => updateItem(selectedItem.id, (p) => ({ ...p, rotation: (p.rotation + 90) % 360 }))}
+            >
+              <RotateCw className="h-3.5 w-3.5" /> Rotate 90°
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={selectedItem.grayscale ? "primary" : "outline"}
+              onClick={() => updateItem(selectedItem.id, (p) => ({ ...p, grayscale: !p.grayscale }))}
+            >
+              Grayscale
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={selectedItem.bgCleanup ? "primary" : "outline"}
+              onClick={() => updateItem(selectedItem.id, (p) => ({ ...p, bgCleanup: !p.bgCleanup }))}
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Cleanup Background
+            </Button>
+          </div>
+
+          {template === "passport" && (
+            <label className="flex items-center justify-between gap-2">
+              <span>Photos on A4 Sheet:</span>
+              <select value={passportCount} onChange={(e) => setPassportCount(Number(e.target.value))} className="rounded-lg border px-2 py-1 bg-white">
+                <option value={4}>4 Photos</option>
+                <option value={8}>8 Photos</option>
+                <option value={12}>12 Photos</option>
+              </select>
+            </label>
+          )}
+        </div>
+      )}
 
       <div className="flex justify-end gap-2">
         {onCancel && (
           <Button type="button" variant="ghost" onClick={onCancel}>
-            Skip Editor
+            Cancel
           </Button>
         )}
         <Button type="button" onClick={handleGeneratePrintPdf} disabled={exporting}>
           <Check className="h-4 w-4" />
-          {exporting ? "Generating Print-Ready PDF..." : "Apply & Generate Print-Ready PDF"}
+          {exporting ? "Generating Print-Ready PDF..." : "Save A4 Sheet to Print List"}
         </Button>
       </div>
     </div>
