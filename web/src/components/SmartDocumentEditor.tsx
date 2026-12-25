@@ -162,6 +162,8 @@ function renderCroppedCanvas(
   c.height = swap ? sw : sh;
 
   const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
   ctx.save();
   ctx.filter = `brightness(${100 + item.brightness}%) contrast(${100 + item.contrast}%) ${item.grayscale ? "grayscale(100%)" : ""}`;
   ctx.translate(c.width / 2, c.height / 2);
