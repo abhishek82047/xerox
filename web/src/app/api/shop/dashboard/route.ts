@@ -15,11 +15,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Shop not found" }, { status: 404 });
   }
 
-  const orders = await backendStore.listShopOrders(shop.id);
-  const printers = await backendStore.getShopPrinters(shop.id);
-  const pricingRules = await backendStore.getShopPricing(shop.id);
-  const agents = await backendStore.listShopAgents(shop.id);
-  const { subscription, plan } = await backendStore.getShopSubscription(shop.id);
+  const [orders, printers, pricingRules, agents, { subscription, plan }, shopFiles] = await Promise.all([
+    backendStore.listShopOrders(shop.id),
+    backendStore.getShopPrinters(shop.id),
+    backendStore.getShopPricing(shop.id),
+    backendStore.listShopAgents(shop.id),
+    backendStore.getShopSubscription(shop.id),
+    backendStore.listShopOrderFiles(shop.id),
+  ]);
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const monthPrefix = todayStr.slice(0, 7);
@@ -53,19 +56,24 @@ export async function GET(req: NextRequest) {
   const shopPortalUrl = `${appUrl}/shop/${shop.slug}`;
   const qrDataUrl = await QRCode.toDataURL(shopPortalUrl, { width: 400, margin: 2 });
 
-  const enrichedOrders = await Promise.all(
-    orders.map(async (o) => {
-      const files = await backendStore.getOrderFiles(o.id);
-      return {
-        ...o,
-        customerSessionToken: undefined,
-        filesCount: files.length,
-        previewUrl: files[0]
-          ? `/api/files/${files[0].id}?token=${signToken({ sub: files[0].id, purpose: "download", shopId: shop.id }, 300)}`
-          : null,
-      };
-    })
-  );
+  const filesByOrder = new Map<string, typeof shopFiles>();
+  for (const f of shopFiles) {
+    const arr = filesByOrder.get(f.orderId) || [];
+    arr.push(f);
+    filesByOrder.set(f.orderId, arr);
+  }
+
+  const enrichedOrders = orders.map((o) => {
+    const files = filesByOrder.get(o.id) || [];
+    return {
+      ...o,
+      customerSessionToken: undefined,
+      filesCount: files.length,
+      previewUrl: files[0]
+        ? `/api/files/${files[0].id}?token=${signToken({ sub: files[0].id, purpose: "download", shopId: shop.id }, 300)}`
+        : null,
+    };
+  });
 
   return NextResponse.json({
     shop,

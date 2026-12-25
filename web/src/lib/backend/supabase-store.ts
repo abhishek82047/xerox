@@ -707,6 +707,16 @@ export const supabaseStore = {
     return (data || []).map(mapOrderFile);
   },
 
+  async getOrderFileById(fileId: string): Promise<OrderFile | null> {
+    const { data } = await getAdmin().from("order_files").select("*").eq("id", fileId).maybeSingle();
+    return data ? mapOrderFile(data) : null;
+  },
+
+  async listShopOrderFiles(shopId: string): Promise<OrderFile[]> {
+    const { data } = await getAdmin().from("order_files").select("*").eq("shop_id", shopId);
+    return (data || []).map(mapOrderFile);
+  },
+
   async getOrderEvents(orderId: string): Promise<JobEvent[]> {
     const { data } = await getAdmin().from("job_events").select("*").eq("order_id", orderId).order("created_at", { ascending: true });
     return (data || []).map((r) => ({

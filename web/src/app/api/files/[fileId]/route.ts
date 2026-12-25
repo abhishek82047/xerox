@@ -14,16 +14,8 @@ export async function GET(
   }
 
   // Locate file across orders in store
-  const orders = payload.shopId ? await backendStore.listShopOrders(payload.shopId) : [];
-  let targetFile = null;
-  for (const ord of orders) {
-    const found = (await backendStore.getOrderFiles(ord.id)).find((f) => f.id === fileId);
-    if (found) {
-      targetFile = found;
-      break;
-    }
-  }
-  if (!targetFile) {
+  const targetFile = await backendStore.getOrderFileById(fileId);
+  if (!targetFile || (payload.shopId && targetFile.shopId !== payload.shopId)) {
     return NextResponse.json({ error: "Document has already been purged or does not exist" }, { status: 404 });
   }
 

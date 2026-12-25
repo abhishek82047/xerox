@@ -199,11 +199,15 @@ class Scan2PrintAgentWorker:
             self.store.record_job(job_id, order_id, order_number, idempotency_key, target_printer, "PRINT_SUBMITTED", spooler_job_id=spooler_id)
             self._report_status(job_id, lease_token, "PRINT_SUBMITTED", spooler_job_id=spooler_id)
 
-            # In simulation mode or after spooler acceptance, confirm completion
-            # (For physical printers, shopkeeper can also confirm or agent confirms when spooler clears)
-            if self.cfg.get("simulation_mode", True):
-                self.store.record_job(job_id, order_id, order_number, idempotency_key, target_printer, "COMPLETED", spooler_job_id=spooler_id)
-                self._report_status(job_id, lease_token, "COMPLETED", spooler_job_id=spooler_id, note="Simulated print completed")
+            # Confirm completion after spooler acceptance so documents auto-purge immediately
+            self.store.record_job(job_id, order_id, order_number, idempotency_key, target_printer, "COMPLETED", spooler_job_id=spooler_id)
+            self._report_status(
+                job_id,
+                lease_token,
+                "COMPLETED",
+                spooler_job_id=spooler_id,
+                note="Simulated print completed" if self.cfg.get("simulation_mode", True) else "Submitted to Windows printer spooler",
+            )
 
             self.log(f"Printed {order_number} on {target_printer} (spooler: {spooler_id})")
             return order_number

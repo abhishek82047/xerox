@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui";
 import { formatINR } from "@/lib/pricing";
-import type { AgentDevice, PrintOrder, Printer as PrinterType, PricingRule, Shop, Subscription, SubscriptionPlan } from "@/lib/types";
+import type { AgentDevice, OrderStatus, PrintOrder, Printer as PrinterType, PricingRule, Shop, Subscription, SubscriptionPlan } from "@/lib/types";
 
 interface DashboardResponse {
   shop: Shop;
@@ -77,6 +77,37 @@ export default function ShopkeeperDashboardPage() {
   }, []);
 
   async function runOrderAction(orderId: string, action: string) {
+    // Optimistic UI update for instant button response
+    const optimisticStatus: Record<string, OrderStatus> = {
+      confirm_cash: "QUEUED",
+      accept: "QUEUED",
+      print_now: "QUEUED",
+      retry_print: "QUEUED",
+      mark_completed: "COMPLETED",
+      reject: "CANCELLED",
+      cancel: "CANCELLED",
+      refund: "REFUNDED",
+    };
+    const nextStatus = optimisticStatus[action];
+    if (nextStatus) {
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              orders: prev.orders.map((o) =>
+                o.id === orderId
+                  ? {
+                      ...o,
+                      status: nextStatus,
+                      ...(nextStatus === "COMPLETED" ? { filesCount: 0, previewUrl: null } : {}),
+                    }
+                  : o
+              ),
+            }
+          : prev
+      );
+    }
+
     await fetch(`/api/shop/orders/${orderId}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -98,12 +129,18 @@ export default function ShopkeeperDashboardPage() {
   }
 
   async function revokeDevice(deviceId: string) {
+    setData((prev) =>
+      prev
+        ? { ...prev, agents: prev.agents.map((a) => (a.id === deviceId ? { ...a, isRevoked: true, isOnline: false } : a)) }
+        : prev
+    );
     await fetch(`/api/shop/agent/${deviceId}/revoke`, { method: "POST" });
     fetchDashboard();
   }
 
   async function toggleShopSetting(patch: Partial<Shop>) {
     setSavingSettings(true);
+    setData((prev) => (prev ? { ...prev, shop: { ...prev.shop, ...patch } } : prev));
     try {
       await fetch("/api/shop/settings", {
         method: "PATCH",
@@ -305,6 +342,9 @@ export default function ShopkeeperDashboardPage() {
                         >
                           {ord.status}
                         </Badge>
+                        {ord.status === "FAILED" && ord.failureReason && (
+                          <div className="mt-1 max-w-[200px] text-[11px] text-rose-600">{ord.failureReason}</div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs">
                         {ord.filesPurgedAt ? (

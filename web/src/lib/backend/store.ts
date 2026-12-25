@@ -707,6 +707,14 @@ export const localStore = {
     return readDb().orderFiles.filter((f) => f.orderId === orderId);
   },
 
+  getOrderFileById(fileId: string): OrderFile | null {
+    return readDb().orderFiles.find((f) => f.id === fileId) || null;
+  },
+
+  listShopOrderFiles(shopId: string): OrderFile[] {
+    return readDb().orderFiles.filter((f) => f.shopId === shopId);
+  },
+
   getOrderEvents(orderId: string): JobEvent[] {
     return readDb().jobEvents.filter((e) => e.orderId === orderId);
   },
@@ -1260,6 +1268,12 @@ export const backendStore = {
 
   getOrderFiles: async (orderId: string) =>
     isSupabaseConfigured() ? supabaseStore.getOrderFiles(orderId) : localStore.getOrderFiles(orderId),
+
+  getOrderFileById: async (fileId: string) =>
+    isSupabaseConfigured() ? supabaseStore.getOrderFileById(fileId) : localStore.getOrderFileById(fileId),
+
+  listShopOrderFiles: async (shopId: string) =>
+    isSupabaseConfigured() ? supabaseStore.listShopOrderFiles(shopId) : localStore.listShopOrderFiles(shopId),
 
   getOrderEvents: async (orderId: string) =>
     isSupabaseConfigured() ? supabaseStore.getOrderEvents(orderId) : localStore.getOrderEvents(orderId),

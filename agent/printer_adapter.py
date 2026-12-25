@@ -28,9 +28,13 @@ class PrinterInfo:
 
 
 def find_sumatra_pdf() -> Optional[str]:
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    user_profile = os.environ.get("USERPROFILE", "")
     candidates = [
         shutil.which("SumatraPDF.exe"),
         shutil.which("SumatraPDF"),
+        os.path.join(local_app, "SumatraPDF", "SumatraPDF.exe") if local_app else None,
+        os.path.join(user_profile, "AppData", "Local", "SumatraPDF", "SumatraPDF.exe") if user_profile else None,
         r"C:\Program Files\SumatraPDF\SumatraPDF.exe",
         r"C:\Program Files (x86)\SumatraPDF\SumatraPDF.exe",
     ]
