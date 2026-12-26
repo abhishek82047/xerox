@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="s2p-grad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#s2p-grad)" />
+  <!-- Printer / Sheet silhouette -->
+  <rect x="18" y="12" width="28" height="12" rx="3" fill="#ffffff" fill-opacity="0.92" />
+  <rect x="12" y="22" width="40" height="20" rx="5" fill="#ffffff" />
+  <rect x="18" y="34" width="28" height="18" rx="3" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2" />
+  <!-- QR dots on printed sheet -->
+  <rect x="23" y="38" width="5" height="5" rx="1" fill="#1d4ed8" />
+  <rect x="36" y="38" width="5" height="5" rx="1" fill="#1d4ed8" />
+  <rect x="23" y="45" width="5" height="4" rx="1" fill="#1d4ed8" />
+  <rect x="31" y="42" width="4" height="7" rx="1" fill="#2563eb" />
+  <rect x="37" y="45" width="4" height="4" rx="1" fill="#1d4ed8" />
+  <!-- Status indicator dot -->
+  <circle cx="44" cy="28" r="2.2" fill="#10b981" />
+</svg>
