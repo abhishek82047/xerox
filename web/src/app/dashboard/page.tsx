@@ -67,6 +67,10 @@ export default function ShopkeeperDashboardPage() {
     maxUploadSizeMb: 20,
     maxCopiesPerOrder: 50,
     failedRetentionMinutes: 60,
+    cashEnabled: true,
+    onlineEnabled: false,
+    razorpayKeyId: "",
+    razorpayKeySecret: "",
   });
   const [pricingForm, setPricingForm] = useState<PricingRule[]>([]);
   const formInitializedRef = useRef(false);
@@ -94,6 +98,10 @@ export default function ShopkeeperDashboardPage() {
             maxUploadSizeMb: json.shop.maxUploadSizeMb || 20,
             maxCopiesPerOrder: json.shop.maxCopiesPerOrder || 50,
             failedRetentionMinutes: json.shop.failedRetentionMinutes || 60,
+            cashEnabled: json.shop.openingHours?._cashEnabled !== "false",
+            onlineEnabled: json.shop.openingHours?._onlineEnabled === "true",
+            razorpayKeyId: json.shop.openingHours?._razorpayKeyId || "",
+            razorpayKeySecret: json.shop.openingHours?._razorpayKeySecret || "",
           });
           setPricingForm(json.pricingRules || []);
           formInitializedRef.current = true;
@@ -669,6 +677,12 @@ export default function ShopkeeperDashboardPage() {
                         ...(data.shop.openingHours || {}),
                         mon_sat: shopForm.monSatHours,
                         sun: shopForm.sunHours,
+                        _cashEnabled: shopForm.cashEnabled ? "true" : "false",
+                        _onlineEnabled: shopForm.onlineEnabled ? "true" : "false",
+                        _razorpayKeyId: shopForm.razorpayKeyId.trim(),
+                        ...(shopForm.razorpayKeySecret.trim()
+                          ? { _razorpayKeySecret: shopForm.razorpayKeySecret.trim() }
+                          : {}),
                       },
                       maxUploadSizeMb: Number(shopForm.maxUploadSizeMb),
                       maxCopiesPerOrder: Number(shopForm.maxCopiesPerOrder),
@@ -821,6 +835,56 @@ export default function ShopkeeperDashboardPage() {
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
                   />
                 </label>
+              </div>
+
+              {/* Payment Methods & Razorpay API */}
+              <div className="space-y-3 border-t border-slate-200 pt-4">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase text-slate-500">Payment Methods &amp; Razorpay API</h3>
+                  <p className="text-xs text-slate-500">
+                    Cash at Counter is enabled by default. Add your Razorpay API keys and turn Online Payment ON to accept UPI / Cards directly.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={shopForm.cashEnabled ? "primary" : "outline"}
+                    onClick={() => setShopForm((f) => ({ ...f, cashEnabled: !f.cashEnabled }))}
+                  >
+                    Cash at Counter: {shopForm.cashEnabled ? "ON" : "OFF"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={shopForm.onlineEnabled ? "primary" : "outline"}
+                    onClick={() => setShopForm((f) => ({ ...f, onlineEnabled: !f.onlineEnabled }))}
+                  >
+                    Online UPI / Card (Razorpay): {shopForm.onlineEnabled ? "ON" : "OFF"}
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <label className="space-y-1">
+                    <span className="text-xs font-medium text-slate-600">Razorpay Key ID</span>
+                    <input
+                      type="text"
+                      placeholder="rzp_test_... or rzp_live_..."
+                      value={shopForm.razorpayKeyId}
+                      onChange={(e) => setShopForm({ ...shopForm, razorpayKeyId: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-xs font-medium text-slate-600">Razorpay Key Secret</span>
+                    <input
+                      type="password"
+                      placeholder="Enter Razorpay Key Secret"
+                      value={shopForm.razorpayKeySecret}
+                      onChange={(e) => setShopForm({ ...shopForm, razorpayKeySecret: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs"
+                    />
+                  </label>
+                </div>
               </div>
 
               {/* Editable Pricing Rules */}

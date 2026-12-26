@@ -15,6 +15,12 @@ export async function GET(
   const pricingRules = await backendStore.getShopPricing(shop.id);
   const entitlement = await backendStore.checkEntitlement(shop.id, "accept_order");
 
+  const hours = shop.openingHours || {};
+  const cashEnabled = hours._cashEnabled !== "false";
+  const hasRazorpayKeys = Boolean(hours._razorpayKeyId && hours._razorpayKeySecret) || Boolean(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+  const onlineEnabled = hours._onlineEnabled === "true" && hasRazorpayKeys;
+  const publicHours = Object.fromEntries(Object.entries(hours).filter(([k]) => !k.startsWith("_")));
+
   return NextResponse.json({
     shop: {
       id: shop.id,
@@ -27,10 +33,15 @@ export async function GET(
       address: shop.address,
       city: shop.city,
       phone: shop.phone,
-      openingHours: shop.openingHours,
+      openingHours: publicHours,
       maxUploadSizeMb: shop.maxUploadSizeMb,
       maxCopiesPerOrder: shop.maxCopiesPerOrder,
       completedRetentionMinutes: shop.completedRetentionMinutes,
+    },
+    paymentOptions: {
+      cashEnabled,
+      onlineEnabled,
+      razorpayKeyId: onlineEnabled ? (hours._razorpayKeyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null) : null,
     },
     printers,
     pricingRules,

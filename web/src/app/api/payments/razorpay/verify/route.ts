@@ -30,7 +30,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    const shop = await backendStore.getShopById(order.shopId);
+    const keySecret = shop?.openingHours?._razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET;
     if (keySecret) {
       if (!razorpay_payment_id || !razorpay_signature) {
         return NextResponse.json({ error: "Payment signature missing" }, { status: 400 });

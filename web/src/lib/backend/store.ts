@@ -1173,7 +1173,17 @@ export const localStore = {
     };
   },
 
-  adminUpdateShop(shopId: string, patch: { status?: ShopStatus; planCode?: SubscriptionPlan["code"] }, actorId?: string) {
+  adminUpdateShop(
+    shopId: string,
+    patch: {
+      status?: ShopStatus;
+      planCode?: SubscriptionPlan["code"];
+      subscriptionStatus?: Subscription["status"];
+      extendDays?: number;
+      autoPrintEnabled?: boolean;
+    },
+    actorId?: string
+  ) {
     const db = readDb();
     const shop = db.shops.find((s) => s.id === shopId);
     if (!shop) throw new Error("Shop not found");
@@ -1181,26 +1191,39 @@ export const localStore = {
       shop.status = patch.status;
       shop.updatedAt = new Date().toISOString();
     }
-    if (patch.planCode) {
-      const plan = db.subscriptionPlans.find((p) => p.code === patch.planCode);
-      if (!plan) throw new Error("Plan not found");
+    if (patch.autoPrintEnabled !== undefined) {
+      shop.autoPrintEnabled = patch.autoPrintEnabled;
+    }
+    if (patch.planCode || patch.subscriptionStatus || patch.extendDays) {
       let sub = db.subscriptions.find((s) => s.shopId === shopId);
-      if (!sub) {
-        sub = {
-          id: crypto.randomUUID(),
-          shopId,
-          planId: plan.id,
-          planCode: plan.code,
-          status: plan.code === "free_trial" ? "trialing" : "active",
-          currentPeriodStart: new Date().toISOString(),
-          currentPeriodEnd: new Date(Date.now() + 30 * 86400_000).toISOString(),
-          cancelAtPeriodEnd: false,
-        };
-        db.subscriptions.push(sub);
-      } else {
-        sub.planId = plan.id;
-        sub.planCode = plan.code;
-        sub.status = plan.code === "free_trial" ? "trialing" : "active";
+      const plan = patch.planCode
+        ? db.subscriptionPlans.find((p) => p.code === patch.planCode)
+        : sub
+        ? db.subscriptionPlans.find((p) => p.id === sub!.planId)
+        : db.subscriptionPlans[0];
+      if (plan) {
+        const baseEnd = sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd).getTime() : Date.now();
+        const nextEnd = patch.extendDays
+          ? new Date(Math.max(Date.now(), baseEnd) + patch.extendDays * 86400_000).toISOString()
+          : sub?.currentPeriodEnd || new Date(Date.now() + 30 * 86400_000).toISOString();
+        if (!sub) {
+          sub = {
+            id: crypto.randomUUID(),
+            shopId,
+            planId: plan.id,
+            planCode: plan.code,
+            status: patch.subscriptionStatus || (plan.code === "free_trial" ? "trialing" : "active"),
+            currentPeriodStart: new Date().toISOString(),
+            currentPeriodEnd: nextEnd,
+            cancelAtPeriodEnd: false,
+          };
+          db.subscriptions.push(sub);
+        } else {
+          sub.planId = plan.id;
+          sub.planCode = plan.code;
+          sub.status = patch.subscriptionStatus || (plan.code === "free_trial" ? "trialing" : "active");
+          sub.currentPeriodEnd = nextEnd;
+        }
       }
     }
     addAudit(db, {
@@ -1214,6 +1237,46 @@ export const localStore = {
     });
     writeDb(db);
     return shop;
+  },
+
+  adminDeleteShop(shopId: string, actorId?: string) {
+    const db = readDb();
+    db.shops = db.shops.filter((s) => s.id !== shopId);
+    db.subscriptions = db.subscriptions.filter((s) => s.shopId !== shopId);
+    addAudit(db, {
+      actorId,
+      actorRole: "super_admin",
+      action: "admin.shop.deleted",
+      resourceType: "shop",
+      resourceId: shopId,
+      metadata: {},
+    });
+    writeDb(db);
+    return true;
+  },
+
+  adminUpdatePlan(
+    planId: string,
+    patch: { priceMonthlyPaise?: number; maxPrinters?: number; maxMonthlyOrders?: number; trialDays?: number },
+    actorId?: string
+  ) {
+    const db = readDb();
+    const p = db.subscriptionPlans.find((pl) => pl.id === planId);
+    if (!p) return null;
+    if (patch.priceMonthlyPaise !== undefined) p.priceMonthlyPaise = patch.priceMonthlyPaise;
+    if (patch.maxPrinters !== undefined) p.maxPrinters = patch.maxPrinters;
+    if (patch.maxMonthlyOrders !== undefined) p.maxMonthlyOrders = patch.maxMonthlyOrders;
+    if (patch.trialDays !== undefined) p.trialDays = patch.trialDays;
+    addAudit(db, {
+      actorId,
+      actorRole: "super_admin",
+      action: "admin.plan.updated",
+      resourceType: "subscription_plan",
+      resourceId: planId,
+      metadata: patch,
+    });
+    writeDb(db);
+    return p;
   },
 };
 
@@ -1341,6 +1404,26 @@ export const backendStore = {
   getAdminOverview: async () =>
     isSupabaseConfigured() ? supabaseStore.getAdminOverview() : localStore.getAdminOverview(),
 
-  adminUpdateShop: async (shopId: string, patch: { status?: ShopStatus; planCode?: SubscriptionPlan["code"] }, actorId?: string) =>
+  adminUpdateShop: async (
+    shopId: string,
+    patch: {
+      status?: ShopStatus;
+      planCode?: SubscriptionPlan["code"];
+      subscriptionStatus?: Subscription["status"];
+      extendDays?: number;
+      autoPrintEnabled?: boolean;
+    },
+    actorId?: string
+  ) =>
     isSupabaseConfigured() ? supabaseStore.adminUpdateShop(shopId, patch, actorId) : localStore.adminUpdateShop(shopId, patch, actorId),
+
+  adminDeleteShop: async (shopId: string, actorId?: string) =>
+    isSupabaseConfigured() ? supabaseStore.adminDeleteShop(shopId, actorId) : localStore.adminDeleteShop(shopId, actorId),
+
+  adminUpdatePlan: async (
+    planId: string,
+    patch: { priceMonthlyPaise?: number; maxPrinters?: number; maxMonthlyOrders?: number; trialDays?: number },
+    actorId?: string
+  ) =>
+    isSupabaseConfigured() ? supabaseStore.adminUpdatePlan(planId, patch, actorId) : localStore.adminUpdatePlan(planId, patch, actorId),
 };

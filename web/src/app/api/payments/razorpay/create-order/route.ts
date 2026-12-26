@@ -25,8 +25,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Shop not found" }, { status: 404 });
     }
 
-    const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    const hours = shop.openingHours || {};
+    const keyId = hours._razorpayKeyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+    const keySecret = hours._razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET;
     let razorpayOrderId: string;
     let mode: "razorpay" | "simulated_test" = "simulated_test";
 

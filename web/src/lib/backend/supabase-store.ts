@@ -1257,22 +1257,56 @@ export const supabaseStore = {
     };
   },
 
-  async adminUpdateShop(shopId: string, patch: { status?: ShopStatus; planCode?: SubscriptionPlan["code"] }, actorId?: string) {
+  async adminUpdateShop(
+    shopId: string,
+    patch: {
+      status?: ShopStatus;
+      planCode?: SubscriptionPlan["code"];
+      subscriptionStatus?: Subscription["status"];
+      extendDays?: number;
+      autoPrintEnabled?: boolean;
+    },
+    actorId?: string
+  ) {
     const db = getAdmin();
-    if (patch.status) {
-      await db.from("shops").update({ status: patch.status, updated_at: new Date().toISOString() }).eq("id", shopId);
+    const shopUpdate: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.status) shopUpdate.status = patch.status;
+    if (patch.autoPrintEnabled !== undefined) shopUpdate.auto_print_enabled = patch.autoPrintEnabled;
+    if (patch.status || patch.autoPrintEnabled !== undefined) {
+      await db.from("shops").update(shopUpdate).eq("id", shopId);
     }
-    if (patch.planCode) {
-      const { data: plan } = await db.from("subscription_plans").select("*").eq("code", patch.planCode).single();
-      if (plan) {
-        const { data: existing } = await db.from("subscriptions").select("*").eq("shop_id", shopId).maybeSingle();
-        if (existing) {
-          await db.from("subscriptions").update({ plan_id: plan.id, status: plan.code === "free_trial" ? "trialing" : "active" }).eq("id", existing.id);
-        } else {
-          await db.from("subscriptions").insert({ shop_id: shopId, plan_id: plan.id, status: plan.code === "free_trial" ? "trialing" : "active" });
+
+    if (patch.planCode || patch.subscriptionStatus || patch.extendDays) {
+      const { data: existing } = await db.from("subscriptions").select("*").eq("shop_id", shopId).maybeSingle();
+      let planId = existing?.plan_id;
+      let defaultStatus = existing?.status || "active";
+
+      if (patch.planCode) {
+        const { data: plan } = await db.from("subscription_plans").select("*").eq("code", patch.planCode).single();
+        if (plan) {
+          planId = plan.id;
+          defaultStatus = plan.code === "free_trial" ? "trialing" : "active";
         }
       }
+
+      const nextStatus = patch.subscriptionStatus || defaultStatus;
+      const baseEnd = existing?.current_period_end ? new Date(existing.current_period_end).getTime() : Date.now();
+      const nextEnd = patch.extendDays
+        ? new Date(Math.max(Date.now(), baseEnd) + patch.extendDays * 86400_000).toISOString()
+        : existing?.current_period_end || new Date(Date.now() + 30 * 86400_000).toISOString();
+
+      if (existing) {
+        await db
+          .from("subscriptions")
+          .update({ plan_id: planId, status: nextStatus, current_period_end: nextEnd, updated_at: new Date().toISOString() })
+          .eq("id", existing.id);
+      } else if (planId) {
+        await db
+          .from("subscriptions")
+          .insert({ shop_id: shopId, plan_id: planId, status: nextStatus, current_period_end: nextEnd });
+      }
     }
+
     await db.from("audit_logs").insert({
       shop_id: shopId,
       actor_id: actorId || null,
@@ -1283,5 +1317,42 @@ export const supabaseStore = {
       metadata: patch,
     });
     return this.getShopById(shopId);
+  },
+
+  async adminDeleteShop(shopId: string, actorId?: string) {
+    const db = getAdmin();
+    await db.from("shops").delete().eq("id", shopId);
+    await db.from("audit_logs").insert({
+      actor_id: actorId || null,
+      actor_role: "super_admin",
+      action: "admin.shop.deleted",
+      resource_type: "shop",
+      resource_id: shopId,
+      metadata: {},
+    });
+    return true;
+  },
+
+  async adminUpdatePlan(
+    planId: string,
+    patch: { priceMonthlyPaise?: number; maxPrinters?: number; maxMonthlyOrders?: number; trialDays?: number },
+    actorId?: string
+  ) {
+    const db = getAdmin();
+    const updateRow: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.priceMonthlyPaise !== undefined) updateRow.price_monthly_paise = patch.priceMonthlyPaise;
+    if (patch.maxPrinters !== undefined) updateRow.max_printers = patch.maxPrinters;
+    if (patch.maxMonthlyOrders !== undefined) updateRow.max_monthly_orders = patch.maxMonthlyOrders;
+    if (patch.trialDays !== undefined) updateRow.trial_days = patch.trialDays;
+    const { data } = await db.from("subscription_plans").update(updateRow).eq("id", planId).select().single();
+    await db.from("audit_logs").insert({
+      actor_id: actorId || null,
+      actor_role: "super_admin",
+      action: "admin.plan.updated",
+      resource_type: "subscription_plan",
+      resource_id: planId,
+      metadata: patch,
+    });
+    return data ? mapPlan(data) : null;
   },
 };

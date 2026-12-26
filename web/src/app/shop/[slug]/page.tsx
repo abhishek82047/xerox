@@ -49,6 +49,11 @@ interface PublicShopData {
     maxCopiesPerOrder: number;
     completedRetentionMinutes: number;
   };
+  paymentOptions?: {
+    cashEnabled: boolean;
+    onlineEnabled: boolean;
+    razorpayKeyId: string | null;
+  };
   printers: PrinterType[];
   pricingRules: PricingRule[];
   acceptingOrders: boolean;
@@ -404,11 +409,48 @@ function CustomerShopPortalInner() {
             amountPaise: payData.amountPaise,
           });
         } else {
-          // Real Razorpay Checkout if configured
-          setSimPaymentModal({
-            razorpayOrderId: payData.razorpayOrderId,
-            amountPaise: payData.amountPaise,
+          // Load real Razorpay Checkout script & open payment popup
+          await new Promise<void>((resolve, reject) => {
+            if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve();
+            const s = document.createElement("script");
+            s.src = "https://checkout.razorpay.com/v1/checkout.js";
+            s.onload = () => resolve();
+            s.onerror = () => reject(new Error("Failed to load Razorpay Checkout"));
+            document.body.appendChild(s);
           });
+          const RzpCtor = (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay;
+          const rzp = new RzpCtor({
+            key: payData.keyId,
+            amount: payData.amountPaise,
+            currency: "INR",
+            name: payData.shopName,
+            description: `Print Order ${payData.orderNumber}`,
+            order_id: payData.razorpayOrderId,
+            prefill: {
+              name: customerName || undefined,
+              contact: customerPhone || undefined,
+            },
+            handler: async (response: {
+              razorpay_order_id: string;
+              razorpay_payment_id: string;
+              razorpay_signature: string;
+            }) => {
+              const vRes = await fetch("/api/payments/razorpay/verify", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  orderId: orderInfo.orderId,
+                  customerSessionToken: orderInfo.sessionToken,
+                  ...response,
+                }),
+              });
+              if (!vRes.ok) {
+                const vErr = await vRes.json();
+                setError(vErr.error || "Payment verification failed");
+              }
+            },
+          });
+          rzp.open();
         }
       }
     } catch (e) {
@@ -895,23 +937,25 @@ function CustomerShopPortalInner() {
               )}
 
               <div className="grid grid-cols-1 gap-2.5">
-                <Button
-                  size="lg"
-                  disabled={cart.length === 0 || !shopData.acceptingOrders || submitting}
-                  onClick={() => handlePlaceOrder("cash")}
-                >
-                  <Wallet className="h-4 w-4" />
-                  {t(locale, "payCounter")}
-                </Button>
-                {Boolean(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID) && (
+                {(shopData.paymentOptions?.cashEnabled ?? true) && (
                   <Button
                     size="lg"
-                    variant="outline"
+                    disabled={cart.length === 0 || !shopData.acceptingOrders || submitting}
+                    onClick={() => handlePlaceOrder("cash")}
+                  >
+                    <Wallet className="h-4 w-4" />
+                    {submitting ? "Placing Order..." : t(locale, "payCounter")}
+                  </Button>
+                )}
+                {shopData.paymentOptions?.onlineEnabled && (
+                  <Button
+                    size="lg"
+                    variant={(shopData.paymentOptions?.cashEnabled ?? true) ? "outline" : "primary"}
                     disabled={cart.length === 0 || !shopData.acceptingOrders || submitting}
                     onClick={() => handlePlaceOrder("online")}
                   >
                     <CreditCard className="h-4 w-4" />
-                    {t(locale, "payOnline")}
+                    {submitting ? "Opening Razorpay..." : t(locale, "payOnline")}
                   </Button>
                 )}
               </div>
